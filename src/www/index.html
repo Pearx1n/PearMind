@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PearMind</title>
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Document Tabs & Quick Menu -->
+    <header class="tabbar">
+      <div class="brand-pill" id="brand-btn" title="PearMind · 点击关于与联系我">
+        <img id="brand-logo-img" src="icon.png" alt="PearMind" onerror="this.style.display='none'" />
+        <span id="brand-name-text">PearMind</span>
+      </div>
+      <div class="doc-tabs" id="doc-tabs"></div>
+      <button class="icon-btn-sm" id="btn-new-doc" title="新建空白导图 (Ctrl+N)">+ 新建</button>
+      <button class="icon-btn-sm" id="btn-templates" title="从内置模板创建">模板库</button>
+      <button class="icon-btn-sm" id="btn-recent" title="最近打开的导图">最近</button>
+      <button class="icon-btn-sm" id="btn-contact" title="联系作者与反馈想法 (pearmind@icloud.com)">💌 联系我</button>
+      <button class="icon-btn-sm" id="btn-settings" title="设置与自定义快捷键">设置</button>
+    </header>
+
+    <!-- Main Unified Responsive Toolbar (collapses by category when narrow) -->
+    <nav class="toolbar" id="main-toolbar">
+      <div class="tb-group tb-collapsible" data-cat="file">
+        <button class="tb-btn tb-cat-btn" type="button" data-cat-toggle="file" title="展开文件菜单">
+          <span>📁 文件</span><i class="tb-caret">▾</i>
+        </button>
+        <div class="tb-group-items">
+          <button class="tb-btn" id="btn-open" title="打开 / 导入文件 (Ctrl+O)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 012-2h5l2 2h7a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg>
+            <span>打开</span>
+          </button>
+          <button class="tb-btn" id="btn-save" title="保存 (Ctrl+S)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 01-2-2V5a2 2 0 012-2h11l5 5v11a2 2 0 01-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+            <span>保存</span>
+          </button>
+          <button class="tb-btn" id="btn-export" title="导出 Visio (.vsdx) / PDF / 图片 / Markdown / OPML">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span>导出</span>
+          </button>
+          <button class="tb-btn" id="btn-visio-viewer" title="内置 Visio 查看器（打开 .vsdx/.vdx 或预览导图）">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="8" height="7" rx="1.5"/><rect x="13" y="14" width="8" height="7" rx="1.5"/><path d="M7 10v7h6"/></svg>
+            <span>Visio</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="tb-group">
+        <button class="tb-btn" id="btn-undo" title="撤销 (Ctrl+Z)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 010 11H11"/></svg>
+        </button>
+        <button class="tb-btn" id="btn-redo" title="重做 (Ctrl+Y)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 000 11H13"/></svg>
+        </button>
+      </div>
+
+      <div class="tb-group tb-collapsible" data-cat="node">
+        <button class="tb-btn tb-cat-btn" type="button" data-cat-toggle="node" title="展开节点操作菜单">
+          <span>🌿 节点</span><i class="tb-caret">▾</i>
+        </button>
+        <div class="tb-group-items">
+          <button class="tb-btn" id="btn-add-child" title="添加子节点 (Tab)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="6" height="6" rx="1.5"/><rect x="15" y="14" width="6" height="6" rx="1.5"/><path d="M6 10v7h9"/></svg>
+            <span>子节点</span>
+          </button>
+          <button class="tb-btn" id="btn-add-sibling" title="添加同级节点 (Enter)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="14" height="6" rx="1.5"/><rect x="4" y="14" width="14" height="6" rx="1.5"/></svg>
+            <span>同级</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="tb-group tb-collapsible" data-cat="insert">
+        <button class="tb-btn tb-cat-btn" type="button" data-cat-toggle="insert" title="展开插入与标记菜单">
+          <span>📦 插入</span><i class="tb-caret">▾</i>
+        </button>
+        <div class="tb-group-items tb-grid-menu">
+          <button class="tb-btn" id="btn-task" title="切换任务复选框">任务</button>
+          <button class="tb-btn" id="btn-note" title="编辑节点备注">备注</button>
+          <button class="tb-btn" id="btn-link" title="添加网页 / 本地 / 节点跳转链接">链接</button>
+          <button class="tb-btn" id="btn-image" title="插入本地图片">图片</button>
+          <button class="tb-btn" id="btn-draw" title="手绘涂鸦板">绘图</button>
+          <button class="tb-btn" id="btn-latex" title="插入 LaTeX 公式">公式</button>
+          <button class="tb-btn" id="btn-lead-icon" title="节点前置图标（默认关闭，支持统一风格图标库）">图标</button>
+          <button class="tb-btn" id="btn-sticker" title="贴纸库 (120+)">贴纸</button>
+          <button class="tb-btn" id="btn-assoc" title="添加跨节点关联线">关联线</button>
+          <button class="tb-btn" id="btn-summary" title="为同级分支添加概括">概括</button>
+        </div>
+      </div>
+
+      <div class="tb-group">
+        <div class="segmented" title="切换导图 / 分屏 / 大纲视图">
+          <button id="mode-mind" class="active">导图</button>
+          <button id="mode-split">分屏</button>
+          <button id="mode-outline">大纲</button>
+        </div>
+      </div>
+
+      <div class="tb-group tb-collapsible" data-cat="view">
+        <button class="tb-btn tb-cat-btn" type="button" data-cat-toggle="view" title="展开视图与 AI 工具菜单">
+          <span>✨ 视图</span><i class="tb-caret">▾</i>
+        </button>
+        <div class="tb-group-items">
+          <button class="tb-btn ai-btn" id="btn-ai" title="AI 智能助手（可在设置中关闭）">✨ AI助手</button>
+          <button class="tb-btn" id="btn-focus" title="聚焦演示模式 (F)">聚焦</button>
+          <button class="tb-btn" id="btn-follow" title="自动跟随选中节点">跟随</button>
+          <button class="tb-btn" id="btn-search" title="全局搜索 (Ctrl+F)">搜索</button>
+        </div>
+      </div>
+
+      <button class="tb-btn active" id="btn-toggle-inspector" title="显示 / 隐藏右侧格式面板">格式面板</button>
+    </nav>
+
+    <!-- Main Workspace -->
+    <main class="workspace">
+      <!-- Outline Pane -->
+      <aside class="outline-pane" id="outline-pane">
+        <div class="outline-header">
+          <span>大纲编辑器</span>
+          <div style="display:flex;gap:4px;">
+            <button class="icon-btn-sm" id="btn-outline-expand">全展开</button>
+            <button class="icon-btn-sm" id="btn-outline-collapse">全折叠</button>
+          </div>
+        </div>
+        <div class="outline-list" id="outline-list"></div>
+      </aside>
+
+      <!-- Mind Map Canvas Stage -->
+      <section class="canvas-stage" id="canvas-stage">
+        <div class="focus-banner" id="focus-banner">
+          <span>聚焦演示中 · 仅点亮当前分支</span>
+          <button id="btn-exit-focus">退出聚焦</button>
+        </div>
+
+        <div class="search-bar" id="search-bar">
+          <div class="search-bar-top">
+            <span class="search-omni-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.2" y2="16.2"/></svg>
+            </span>
+            <input type="text" id="search-input" placeholder="搜索导图节点、备注，或输入关键词直达软件设置（如：主题、网格、动画、字体、快捷键）..." autocomplete="off" />
+            <span class="search-count" id="search-count">0 / 0</span>
+            <button class="icon-btn-sm" id="btn-search-prev" title="上一个节点匹配 (Shift+Enter)">▲</button>
+            <button class="icon-btn-sm" id="btn-search-next" title="下一个节点匹配 (Enter)">▼</button>
+            <button class="icon-btn-sm" id="btn-search-close" title="关闭搜索 (Esc)">✕</button>
+          </div>
+          <div class="search-scope-row" id="search-scope-row">
+            <button type="button" class="search-scope-pill active" data-search-scope="all">全部结果</button>
+            <button type="button" class="search-scope-pill" data-search-scope="nodes">🌿 导图节点</button>
+            <button type="button" class="search-scope-pill" data-search-scope="settings">⚙️ 软件设置与功能</button>
+          </div>
+          <div class="search-results-list" id="search-results-list"></div>
+        </div>
+
+        <svg id="mindmap-svg">
+          <defs id="svg-defs"></defs>
+          <g id="viewport-layer">
+            <g id="grid-layer"></g>
+            <g id="summaries-layer"></g>
+            <g id="edges-layer"></g>
+            <g id="nodes-layer"></g>
+            <g id="assocs-layer"></g>
+            <g id="guides-layer"></g>
+          </g>
+        </svg>
+
+        <div class="inline-editor-shell" id="inline-editor-shell">
+          <textarea class="inline-editor" id="inline-editor" rows="1"></textarea>
+        </div>
+
+        <div class="canvas-hud">
+          <button class="icon-btn-sm hud-tool-btn active" id="btn-tool-select" title="选择与框选工具 (V) · 左键框选 / 拖拽节点，右键拖拽或中键可平移画布">框选</button>
+          <button class="icon-btn-sm hud-tool-btn" id="btn-tool-pan" title="抓手平移工具 (H) · 拖动画布视角">抓手</button>
+          <span class="hud-sel-badge" id="hud-selection-count">已选 1</span>
+          <span class="hud-sep"></span>
+          <button class="icon-btn-sm" id="btn-zoom-out" title="缩小">−</button>
+          <span id="zoom-label" style="min-width:44px;text-align:center;font-weight:600;">100%</span>
+          <button class="icon-btn-sm" id="btn-zoom-in" title="放大">+</button>
+          <button class="icon-btn-sm" id="btn-fit-view" title="适应画布 (Ctrl+0)">适应</button>
+          <button class="icon-btn-sm" id="btn-center-root" title="回到中心主题">居中</button>
+        </div>
+
+        <div class="minimap-box" id="minimap-box" title="点击或拖拽快速定位画布">
+          <svg id="minimap-svg"></svg>
+        </div>
+      </section>
+
+      <!-- Right 4-Tab Format Inspector -->
+      <aside class="inspector" id="inspector">
+        <div class="inspector-tabs">
+          <button class="insp-tab active" data-insp="style">节点样式</button>
+          <button class="insp-tab" data-insp="layout">布局 (54)</button>
+          <button class="insp-tab" data-insp="palette">配色 (64)</button>
+          <button class="insp-tab" data-insp="canvas">画布</button>
+        </div>
+        <div class="inspector-body" id="inspector-body"></div>
+      </aside>
+    </main>
+  </div>
+
+  <div class="note-popover" id="note-popover"></div>
+  <div class="ctx-menu" id="ctx-menu"></div>
+
+  <div class="modal-backdrop" id="modal-backdrop">
+    <div class="modal-dialog" id="modal-dialog">
+      <div class="modal-header">
+        <span id="modal-title">对话框</span>
+        <button class="icon-btn-sm" id="modal-close">✕</button>
+      </div>
+      <div class="modal-body" id="modal-body"></div>
+      <div class="modal-footer" id="modal-footer"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+  <div id="print-stage"></div>
+
+  <!-- Local Offline Scripts -->
+  <script src="js/presets-layouts.js"></script>
+  <script src="js/presets-palettes.js"></script>
+  <script src="js/presets-stickers.js"></script>
+  <script src="js/presets-fonts.js"></script>
+  <script src="js/presets-node-icons.js"></script>
+  <script src="js/latex-lite.js"></script>
+  <script src="js/io-formats.js"></script>
+  <script src="js/visio-engine.js"></script>
+  <script src="js/layout-engine.js"></script>
+  <script src="js/ai-assistant.js"></script>
+  <script src="js/outline-view.js"></script>
+  <script src="js/ui-modals.js"></script>
+  <script src="js/app.js"></script>
+  <script src="js/selftest.js"></script>
+</body>
+</html>

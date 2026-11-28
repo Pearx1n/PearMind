@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/icon-gen",
+    "crates/mindspace-app",
+    "crates/mindspace-installer",
+    "crates/mindspace-uninstaller",
+]
+
+[profile.release]
+opt-level = "z"
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"

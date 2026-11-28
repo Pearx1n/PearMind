@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  PearMind Logo — Enlarged & Simplified Vector Source (1024x1024)
+  96% full-frame squircle matching standard Windows 11 desktop icon proportions,
+  with clean porcelain backdrop and enlarged tilted pear mark.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bgCardGrad" x1="20" y1="20" x2="1004" y2="1004" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FDFEFC"/>
+      <stop offset="100%" stop-color="#F3F7F4"/>
+    </linearGradient>
+    <linearGradient id="pearBodyGrad" x1="-160" y1="-220" x2="180" y2="260" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F6F084"/>
+      <stop offset="100%" stop-color="#86D64A"/>
+    </linearGradient>
+    <linearGradient id="leafGrad" x1="-82" y1="0" x2="82" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4ADE80"/>
+      <stop offset="100%" stop-color="#16A34A"/>
+    </linearGradient>
+    <filter id="cardShadow" x="-8%" y="-8%" width="116%" height="120%">
+      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#10241A" flood-opacity="0.09"/>
+    </filter>
+  </defs>
+
+  <!-- Layer 1: Full-Frame Clean Porcelain Squircle (96% size) -->
+  <g id="layer-bg-squircle" filter="url(#cardShadow)">
+    <rect x="20.5" y="20.5" width="983" height="983" rx="225" fill="url(#bgCardGrad)" stroke="#D6E2DA" stroke-width="4"/>
+  </g>
+
+  <!-- Layer 2: Enlarged Tilted Cartoon Pear Character (1.24x scale, +14.9 deg tilt) -->
+  <g id="layer-tilted-pear" transform="translate(501.8 552.0) scale(1.24) rotate(14.9)">
+    <g id="layer-stem" stroke-linecap="round" stroke-linejoin="round" fill="none">
+      <path d="M 0 -235 L -15 -307 L -43 -353" stroke="#14532D" stroke-width="64"/>
+      <path d="M 0 -235 L -15 -307 L -43 -353" stroke="#78350F" stroke-width="38"/>
+    </g>
+    <g id="layer-leaf" transform="translate(97.3 -302.1) rotate(-26.4)">
+      <ellipse cx="0" cy="0" rx="84" ry="39" fill="url(#leafGrad)" stroke="#14532D" stroke-width="28" paint-order="stroke fill"/>
+      <line x1="-54" y1="0" x2="54" y2="0" stroke="#DCFCE7" stroke-opacity="0.68" stroke-width="8" stroke-linecap="round"/>
+    </g>
+    <g id="layer-pear-body">
+      <path d="M 0 -253 C 74 -253, 118 -204, 128 -135 C 136 -82, 203 -20, 203 77 C 203 192, 115 280, 0 280 C -115 280, -203 192, -203 77 C -203 -20, -136 -82, -128 -135 C -118 -204, -74 -253, 0 -253 Z" fill="url(#pearBodyGrad)" stroke="#14532D" stroke-width="32" stroke-linejoin="round" paint-order="stroke fill"/>
+    </g>
+    <g id="layer-gloss-highlight" transform="translate(-79.9 -107.5) rotate(-20.1)">
+      <ellipse cx="0" cy="0" rx="24.5" ry="55.3" fill="#FFFFFF" fill-opacity="0.65"/>
+    </g>
+    <g id="layer-face">
+      <circle id="eye-left" cx="-67.6" cy="53.2" r="26.6" fill="#14532D"/>
+      <circle id="eye-left-catchlight" cx="-75.8" cy="45.1" r="8.2" fill="#FFFFFF"/>
+      <circle id="eye-right" cx="67.6" cy="53.2" r="26.6" fill="#14532D"/>
+      <circle id="eye-right-catchlight" cx="59.4" cy="45.1" r="8.2" fill="#FFFFFF"/>
+      <path id="smile" d="M -31.1 65.5 A 32.8 32.8 0 0 0 31.1 65.5" fill="none" stroke="#14532D" stroke-width="19.5" stroke-linecap="round"/>
+    </g>
+  </g>
+</svg>

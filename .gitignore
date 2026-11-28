@@ -1,0 +1,8 @@
+/target/
+/build/
+/dist/
+/rust_out.exe
+*.pdb
+*.log
+.DS_Store
+Thumbs.db

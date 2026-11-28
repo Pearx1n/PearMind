@@ -1,0 +1,12 @@
+# PearMind (梨想) v2.6.0 Checksums (Windows 11 x64)
+# Generated at 2026-11-28 (PowerShell Get-FileHash)
+
+[MD5]
+a42e5faa97eb1b2153aab66b19adfb8b  PearMind-Win11-Setup-v2.6.0-x64.exe      (4,638,720 bytes / 4.42 MB)
+0acf60008fc822cc0f29afdea166752d  PearMind-Win11-Portable-v2.6.0-x64.exe   (2,473,472 bytes / 2.36 MB)
+cbdfe917e08fc022145d8d3b3e580bb8  PearMind-Win11-Portable-v2.6.0-x64.zip   (4,069,666 bytes / 3.88 MB)
+
+[SHA256]
+5594c6e61276a866855dc43de933453fd1c7f22883883b35c102dc8270978e48  PearMind-Win11-Setup-v2.6.0-x64.exe
+a0f0b48ffde6adc65a0d8d2775a0e7a6f0c4e20a6726d46bcec86c5d11cdc7c4  PearMind-Win11-Portable-v2.6.0-x64.exe
+0baea83e342bf7f2704630a66e3b30ac6137338cd6443d1b4a6774ae000fbbb6  PearMind-Win11-Portable-v2.6.0-x64.zip
