@@ -14,10 +14,6 @@
 
 > *“APP买不起，不是代表开发不起，我有的是时间和精力。”* —— 在 Windows 11 上重构打造轻盈高速、配色清新、功能齐全且无订阅负担的桌面思维导图体验。
 
-<p align="center">
-  <img src="docs/images/poster-overview.png" width="760" alt="PearMind v2.6.0 全览宣传图" />
-</p>
-
 ---
 
 ## ✨ 为什么选梨想
@@ -62,7 +58,7 @@ Get-FileHash .\PearMind-Win11-Portable-v2.6.0-x64.exe -Algorithm MD5
 
 ---
 
-## ✨ 核心亮点与实机效果展示
+## ✨ 核心功能
 
 ### 1. Rust 原生内核 · 极速冷启与超低占用
 - 摒弃动辄百兆以上的托管/Electron 框架，全栈使用 **Rust (`Win32 API + DWM + Edge WebView2`)** 从零编写。
@@ -74,21 +70,9 @@ Get-FileHash .\PearMind-Win11-Portable-v2.6.0-x64.exe -Algorithm MD5
 - 节点与画布均支持 **14 款多巴胺纯色**、**渐变预设** 及 **自定义双色四角度 (`45°/90°/135°/180°`) 线性渐变**（SVG / PNG / PDF 导出全链路保留渐变）。
 - **画布设置卡片化重构**：实时微缩预览 + `点阵 / 方格 / 十字 / 无网格` 四种背景参考线自由切换。
 
-<p align="center">
-  <img src="docs/images/feature-colors.png" width="46%" alt="64款主题与多巴胺渐变" />
-  &nbsp;
-  <img src="docs/images/feature-dark.png" width="46%" alt="暗夜极光与画布定制" />
-</p>
-
-### 3. 54 款专业布局大图速览 × 同图混合分支结构
+### 3. 54 款专业布局 × 同图混合分支结构
 - 涵盖双向脑图、单向逻辑图、上下组织架构图、缩进目录树、水平/垂直时间轴、鱼骨因果图与自由画布共 **54 款布局**。
 - 每张布局卡片均配有直观的 **大图 SVG 结构示意图** 与「结构 / 形状」标签分层，支持搜索筛选与单分支混排结构覆写。
-
-<p align="center">
-  <img src="docs/images/feature-layouts.png" width="46%" alt="54款布局与大图速览" />
-  &nbsp;
-  <img src="docs/images/feature-visio.png" width="46%" alt="兼容Visio导出与内置查看器" />
-</p>
 
 ### 4. 支持导出 Visio (`.vsdx`) & 内置 Visio 查看器
 - 直接将当前思维导图导出为标准 **Microsoft Visio 文档 (`.vsdx`)**（含圆角/胶囊/六边形几何、渐变填充及 `1D` 动态连接线）。
@@ -99,20 +83,10 @@ Get-FileHash .\PearMind-Win11-Portable-v2.6.0-x64.exe -Algorithm MD5
 - **复制粘贴分支选项**：复制包含多个子节点的分支并在粘贴时可自主选择 **「全部粘贴（含子节点）」** 或 **「仅粘贴单个节点」**，同时自动防重叠避让。
 - **导图 / 分屏 / 大纲三视图**：大纲键盘快速缩进排序与右侧节点双向高亮同步。
 
-<p align="center">
-  <img src="docs/images/feature-split.png" width="46%" alt="分屏与双击居中编辑" />
-  &nbsp;
-  <img src="docs/images/feature-latex-fonts.png" width="46%" alt="公式贴纸图标与字体实时试染" />
-</p>
-
 ### 6. 离线 LaTeX 公式 · 84 款统一小图标 · 悬停实时字体试染 · 全能搜索
 - **本地与开源字体试染**：通过 Win32 GDI `EnumFontFamiliesExW` 枚举全部 Windows 本地字体，并离线内置 **得意黑 (Smiley Sans)**、**Inter**、**JetBrains Mono**、**Lora**、**Caveat**，字体列表悬停即可实时预览画布字体效果。
 - **富文本与标记**：内置离线 **LaTeX 数学公式渲染**、**84 款线性双色前置小图标**、**122 款矢量贴纸**、任务复选与进度自动汇总、括弧概括及手绘草稿板。
 - **自适应全能搜索 (`Ctrl+F`)**：宽面板同步检索全图（含折叠分支）节点与全软件设置项，一键定位直达并闪烁高亮。
-
-<p align="center">
-  <img src="docs/images/feature-search.png" width="520" alt="自适应全能搜索与全格式工作流" />
-</p>
 
 ---
 
