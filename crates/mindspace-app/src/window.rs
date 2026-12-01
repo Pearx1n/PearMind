@@ -1,8 +1,11 @@
 use crate::bridge;
+use crate::job;
+use crate::scheduler::HardwareScheduler;
 use crate::webview::{
     apply_dwm_chrome, init_webview, HostState, TIMER_SELFTEST, WM_APP_CLOSE_NOW,
-    WM_APP_POST_JSON, WM_APP_SELFTEST_DONE,
+    WM_APP_ENTER_RECOVERY, WM_APP_POST_JSON, WM_APP_RETRY_WEBVIEW, WM_APP_SELFTEST_DONE,
 };
+use crate::AppLaunchConfig;
 use serde_json::json;
 use std::cell::RefCell;
 use std::fs;
@@ -10,20 +13,174 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::Graphics::Gdi::CreateSolidBrush;
+use windows::Win32::Graphics::Gdi::{
+    CreateFontW, CreateSolidBrush, DeleteObject, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS,
+    DEFAULT_CHARSET, DEFAULT_PITCH, FF_SWISS, FW_BOLD, FW_NORMAL, HFONT, OUT_DEFAULT_PRECIS,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, GetSystemMetrics,
-    GetWindowLongPtrW, KillTimer, LoadCursorW, LoadIconW, MessageBoxW, PostQuitMessage,
-    RegisterClassExW, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage,
-    CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA, IDC_ARROW, IDCANCEL, IDYES, MB_ICONQUESTION,
-    MB_YESNOCANCEL, MSG, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_MINIMIZE, SW_SHOWNORMAL, WM_CLOSE,
-    WM_DESTROY, WM_DPICHANGED, WM_SIZE, WM_TIMER, WNDCLASSEXW, WS_OVERLAPPEDWINDOW,
+    GetWindowLongPtrW, KillTimer, LoadCursorW, LoadIconW, MessageBoxW, PostMessageW,
+    PostQuitMessage, RegisterClassExW, SendMessageW, SetTimer, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, TranslateMessage, BS_DEFPUSHBUTTON, BS_PUSHBUTTON, CS_HREDRAW, CS_VREDRAW,
+    GWLP_USERDATA, HMENU, IDC_ARROW, IDCANCEL, IDYES, MB_ICONQUESTION, MB_YESNOCANCEL, MSG,
+    SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOZORDER, SW_SHOWNOACTIVATE, SW_SHOWNORMAL,
+    WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DPICHANGED, WM_SETFONT, WM_SIZE, WM_TIMER, WNDCLASSEXW,
+    WS_CHILD, WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE,
 };
+
+const ID_WV2_TITLE: isize = 5001;
+const ID_WV2_DETAIL: isize = 5002;
+const ID_WV2_RETRY: isize = 5003;
+const ID_WV2_REPAIR: isize = 5004;
+const ID_WV2_EXIT: isize = 5005;
 
 struct WindowHolder {
     state: Rc<RefCell<HostState>>,
+}
+
+unsafe fn make_ui_font(height: i32, bold: bool) -> HFONT {
+    CreateFontW(
+        height,
+        0,
+        0,
+        0,
+        if bold { FW_BOLD.0 as i32 } else { FW_NORMAL.0 as i32 },
+        0,
+        0,
+        0,
+        DEFAULT_CHARSET,
+        OUT_DEFAULT_PRECIS,
+        CLIP_DEFAULT_PRECIS,
+        CLEARTYPE_QUALITY,
+        (DEFAULT_PITCH.0 | FF_SWISS.0) as u32,
+        w!("Segoe UI"),
+    )
+}
+
+unsafe fn clear_recovery_controls(st: &mut HostState) {
+    for h in st.recovery_ctrls.drain(..) {
+        let _ = DestroyWindow(h);
+    }
+    for f in st.recovery_fonts.drain(..) {
+        let _ = DeleteObject(f.into());
+    }
+}
+
+unsafe fn enter_webview_recovery_mode(hwnd: HWND, state: &Rc<RefCell<HostState>>, reason: &str) {
+    let mut st = state.borrow_mut();
+    st.webview = None;
+    st.controller = None;
+    clear_recovery_controls(&mut st);
+
+    let dpi = GetDpiForWindow(hwnd).max(96) as f32;
+    let sc = |px: i32| -> i32 { (px as f32 * (dpi / 96.0)).round() as i32 };
+    let hinst = GetModuleHandleW(None).unwrap_or_default();
+
+    let f_title = make_ui_font(sc(24), true);
+    let f_body = make_ui_font(sc(16), false);
+    let f_btn = make_ui_font(sc(16), true);
+
+    let title_hwnd = CreateWindowExW(
+        Default::default(),
+        w!("STATIC"),
+        w!("WebView2 运行环境暂不可用，请点击修复或重试"),
+        WS_CHILD | WS_VISIBLE,
+        sc(72),
+        sc(72),
+        sc(760),
+        sc(34),
+        Some(hwnd),
+        Some(HMENU(ID_WV2_TITLE as *mut _)),
+        Some(hinst.into()),
+        None,
+    );
+    let detail_text = format!(
+        "PearMind 依赖系统内置的 Microsoft Edge WebView2 运行时来绘制思维导图画布。\n\n诊断信息：{}\n\n您可以直接点击下方「重试启动」，或前往微软官网一键修复/重装 Evergreen WebView2 Runtime。",
+        reason
+    );
+    let detail_hwnd = CreateWindowExW(
+        Default::default(),
+        w!("STATIC"),
+        &HSTRING::from(detail_text),
+        WS_CHILD | WS_VISIBLE,
+        sc(72),
+        sc(118),
+        sc(760),
+        sc(130),
+        Some(hwnd),
+        Some(HMENU(ID_WV2_DETAIL as *mut _)),
+        Some(hinst.into()),
+        None,
+    );
+    let retry_hwnd = CreateWindowExW(
+        Default::default(),
+        w!("BUTTON"),
+        w!("🔄 重试启动"),
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_DEFPUSHBUTTON as u32),
+        sc(72),
+        sc(268),
+        sc(150),
+        sc(40),
+        Some(hwnd),
+        Some(HMENU(ID_WV2_RETRY as *mut _)),
+        Some(hinst.into()),
+        None,
+    );
+    let repair_hwnd = CreateWindowExW(
+        Default::default(),
+        w!("BUTTON"),
+        w!("⬇️ 下载 / 修复 WebView2 Runtime"),
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_PUSHBUTTON as u32),
+        sc(238),
+        sc(268),
+        sc(250),
+        sc(40),
+        Some(hwnd),
+        Some(HMENU(ID_WV2_REPAIR as *mut _)),
+        Some(hinst.into()),
+        None,
+    );
+    let exit_hwnd = CreateWindowExW(
+        Default::default(),
+        w!("BUTTON"),
+        w!("退出"),
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_PUSHBUTTON as u32),
+        sc(504),
+        sc(268),
+        sc(110),
+        sc(40),
+        Some(hwnd),
+        Some(HMENU(ID_WV2_EXIT as *mut _)),
+        Some(hinst.into()),
+        None,
+    );
+
+    if let Ok(h) = title_hwnd {
+        SendMessageW(h, WM_SETFONT, Some(WPARAM(f_title.0 as usize)), Some(LPARAM(1)));
+        st.recovery_ctrls.push(h);
+    }
+    if let Ok(h) = detail_hwnd {
+        SendMessageW(h, WM_SETFONT, Some(WPARAM(f_body.0 as usize)), Some(LPARAM(1)));
+        st.recovery_ctrls.push(h);
+    }
+    for opt in [retry_hwnd, repair_hwnd, exit_hwnd] {
+        if let Ok(h) = opt {
+            SendMessageW(h, WM_SETFONT, Some(WPARAM(f_btn.0 as usize)), Some(LPARAM(1)));
+            st.recovery_ctrls.push(h);
+        }
+    }
+    st.recovery_fonts.extend([f_title, f_body, f_btn]);
+    st.recovery_shown = st.recovery_ctrls.len() >= 5;
+
+    let should_auto_retry = st.wv2_recovery_report.is_some() && st.simulate_wv2_failure;
+    st.simulate_wv2_failure = false;
+    drop(st);
+
+    if should_auto_retry {
+        let _ = PostMessageW(Some(hwnd), WM_APP_RETRY_WEBVIEW, WPARAM(0), LPARAM(0));
+    }
 }
 
 unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -31,8 +188,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
     match msg {
         WM_SIZE => {
             if !ptr.is_null() {
-                let holder = &*ptr;
-                holder.state.borrow().resize_webview();
+                (&*ptr).state.borrow().resize_webview();
             }
             LRESULT(0)
         }
@@ -63,6 +219,42 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             }
             LRESULT(0)
         }
+        WM_APP_ENTER_RECOVERY => {
+            if lparam.0 != 0 {
+                let reason = *Box::from_raw(lparam.0 as *mut String);
+                if !ptr.is_null() {
+                    let st_rc = (&*ptr).state.clone();
+                    enter_webview_recovery_mode(hwnd, &st_rc, &reason);
+                }
+            }
+            LRESULT(0)
+        }
+        WM_APP_RETRY_WEBVIEW => {
+            if !ptr.is_null() {
+                let st_rc = (&*ptr).state.clone();
+                clear_recovery_controls(&mut st_rc.borrow_mut());
+                init_webview(st_rc);
+            }
+            LRESULT(0)
+        }
+        WM_COMMAND => {
+            if !ptr.is_null() {
+                let id = (wparam.0 & 0xFFFF) as isize;
+                if id == ID_WV2_RETRY {
+                    let st_rc = (&*ptr).state.clone();
+                    clear_recovery_controls(&mut st_rc.borrow_mut());
+                    init_webview(st_rc);
+                    return LRESULT(0);
+                } else if id == ID_WV2_REPAIR {
+                    bridge::open_external_url("https://go.microsoft.com/fwlink/p/?LinkId=2124703");
+                    return LRESULT(0);
+                } else if id == ID_WV2_EXIT {
+                    let _ = DestroyWindow(hwnd);
+                    return LRESULT(0);
+                }
+            }
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
         WM_APP_SELFTEST_DONE | WM_APP_CLOSE_NOW => {
             let _ = DestroyWindow(hwnd);
             LRESULT(0)
@@ -70,13 +262,23 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
         WM_TIMER => {
             if wparam.0 == TIMER_SELFTEST && !ptr.is_null() {
                 let _ = KillTimer(Some(hwnd), TIMER_SELFTEST);
-                let report_opt = {
+                let (selftest_rp, bench_rp, recov_rp) = {
                     let mut st = (&*ptr).state.borrow_mut();
                     st.exit_code = 1;
-                    st.selftest_report.clone()
+                    (
+                        st.selftest_report.clone(),
+                        st.bench_report.as_ref().map(|(p, _)| p.clone()),
+                        st.wv2_recovery_report.clone(),
+                    )
                 };
-                if let Some(rp) = report_opt {
-                    let _ = fs::write(&rp, b"{\"passed\":false,\"errors\":[\"Self-test timed out after 45s.\"]}");
+                if let Some(rp) = selftest_rp {
+                    let _ = fs::write(&rp, b"{\"passed\":false,\"errors\":[\"Self-test timed out.\"]}");
+                }
+                if let Some(rp) = bench_rp {
+                    let _ = fs::write(&rp, b"{\"passed\":false,\"errors\":[\"Benchmark timed out.\"]}");
+                }
+                if let Some(rp) = recov_rp {
+                    let _ = fs::write(&rp, b"{\"passed\":false,\"errors\":[\"Recovery test timed out.\"]}");
                 }
                 let _ = DestroyWindow(hwnd);
                 return LRESULT(0);
@@ -86,11 +288,23 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
         WM_CLOSE => {
             if !ptr.is_null() {
                 let holder = &*ptr;
-                let (is_dirty, force_close, is_selftest) = {
+                let (is_dirty, force_close, is_headless, has_wv) = {
                     let st = holder.state.borrow();
-                    (st.is_dirty, st.force_close, st.selftest_report.is_some())
+                    (
+                        st.is_dirty,
+                        st.force_close,
+                        st.is_headless(),
+                        st.webview.is_some(),
+                    )
                 };
-                if !force_close && !is_selftest && is_dirty {
+                if !force_close && !is_headless && is_dirty {
+                    if has_wv {
+                        holder.state.borrow().post_json(&json!({
+                            "type": "host.requestClose",
+                            "payload": {}
+                        }));
+                        return LRESULT(0);
+                    }
                     let ans = MessageBoxW(
                         Some(hwnd),
                         w!("当前思维导图有尚未保存的更改，是否在退出前保存？"),
@@ -112,6 +326,16 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             LRESULT(0)
         }
         WM_DESTROY => {
+            if !ptr.is_null() {
+                let mut st = (&*ptr).state.borrow_mut();
+                st.scheduler.shutdown();
+                st.webview = None;
+                if let Some(ctrl) = st.controller.take() {
+                    let _ = ctrl.Close();
+                }
+                clear_recovery_controls(&mut st);
+                job::terminate_descendant_webview_processes();
+            }
             PostQuitMessage(0);
             LRESULT(0)
         }
@@ -119,12 +343,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
     }
 }
 
-pub fn run_app_window(
-    startup_file: Option<PathBuf>,
-    selftest_report: Option<PathBuf>,
-    runtime_dir: PathBuf,
-    www_dir: PathBuf,
-) -> i32 {
+pub fn run_app_window(launch: AppLaunchConfig, runtime_dir: PathBuf, www_dir: PathBuf) -> i32 {
     unsafe {
         let hinstance = GetModuleHandleW(None).unwrap();
         let class_name = w!("PearMindMainWndClass");
@@ -169,16 +388,46 @@ pub fn run_app_window(
         let sh = GetSystemMetrics(SM_CYSCREEN);
         let _ = SetWindowPos(hwnd, None, (sw - w).max(40) / 2, (sh - h).max(40) / 2, w, h, Default::default());
 
-        apply_dwm_chrome(hwnd, false, "#EEF7EF", "#163020");
+        let sys_dark = bridge::is_system_dark_mode();
+        apply_dwm_chrome(
+            hwnd,
+            sys_dark,
+            if sys_dark { "#1E293B" } else { "#EEF7EF" },
+            if sys_dark { "#F1F5F9" } else { "#163020" },
+        );
 
-        let is_selftest = selftest_report.is_some();
+        let paths = bridge::get_app_paths();
+        let scheduler = HardwareScheduler::start(paths.local_dir.clone(), hwnd);
+
+        let simulate_wv2_failure = launch.wv2_recovery_test.is_some();
+        let is_headless = launch.selftest_report.is_some()
+            || launch.bench_report.is_some()
+            || launch.wv2_recovery_test.is_some()
+            || launch.job_hold_file.is_some();
+
+        let bench_secs = launch.bench_report.as_ref().map(|(_, s)| *s).unwrap_or(0);
+        let timeout_ms = if bench_secs > 0 {
+            ((bench_secs + 120) * 1000).min(u32::MAX as u64) as u32
+        } else {
+            90_000
+        };
+
+        let is_ephemeral_wv2 = is_headless && launch.job_hold_file.is_none();
         let state_rc = Rc::new(RefCell::new(HostState {
             hwnd,
             runtime_dir,
             www_dir,
-            startup_file,
-            selftest_report,
-            paths: bridge::get_app_paths(),
+            startup_file: launch.startup_file,
+            selftest_report: launch.selftest_report,
+            bench_report: launch.bench_report,
+            wv2_recovery_report: launch.wv2_recovery_test,
+            job_hold_file: launch.job_hold_file,
+            simulate_wv2_failure,
+            recovery_shown: false,
+            recovery_ctrls: Vec::new(),
+            recovery_fonts: Vec::new(),
+            paths,
+            scheduler,
             environment: None,
             controller: None,
             webview: None,
@@ -191,10 +440,21 @@ pub fn run_app_window(
         let holder_ptr = Box::into_raw(Box::new(WindowHolder { state: state_rc.clone() }));
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, holder_ptr as isize);
 
-        if is_selftest {
-            let _ = ShowWindow(hwnd, SW_MINIMIZE);
-            let _ = ShowWindow(hwnd, SW_HIDE);
-            SetTimer(Some(hwnd), TIMER_SELFTEST, 45_000, None);
+        if is_headless {
+            // Keep a real offscreen 1280x820 surface without stealing focus or throttling Chromium rAF
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                -3200,
+                -3200,
+                1280,
+                820,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            if !state_rc.borrow().job_hold_file.is_some() {
+                SetTimer(Some(hwnd), TIMER_SELFTEST, timeout_ms, None);
+            }
         } else {
             let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
         }
@@ -210,7 +470,7 @@ pub fn run_app_window(
         let code = state_rc.borrow().exit_code;
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
         let _ = Box::from_raw(holder_ptr);
-        if is_selftest {
+        if is_ephemeral_wv2 {
             let tmp_wv2 = std::env::temp_dir().join(format!("PearMind-SelfTest-WV2-{}", std::process::id()));
             let _ = fs::remove_dir_all(&tmp_wv2);
         }

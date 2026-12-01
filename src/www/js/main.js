@@ -1,0 +1,593 @@
+/* PearMind ES Module Entrypoint: Lifecycle, Startup Flow, Scheduler Ticks, Responsive UI & MS.App API */
+import {
+  isWebViewHost, el, Host, DEFAULT_SHORTCUTS, SHORTCUT_LABELS, state, hooks,
+  activeEntry, activeDoc, cloneDoc, showToast, findNodeAndParent, findNodeInDoc,
+  updateUndoStatusLabel, undo, redo, setSelection, setToolMode, applySettingsToDom,
+  persistSettings, createBlankDoc, recordUndo
+} from "./state.js";
+import {
+  openModal, closeModal, openShortcutsModal, openStickerModal, openLatexModal,
+  openDrawModal, openLinkModal, openNoteModal, openExportModal, openAiModal,
+  openTemplatesModal, openRecentModal
+} from "./modals-core.js";
+import { openFirstLaunchModal, openStartupChoiceModal, openSettingsModal, openContactModal } from "./modals-settings.js";
+import { clearRenderCache, renderCanvas, fitToView, panToNode } from "./renderer.js";
+import { hideFloatingBar, updateFloatingBar } from "./floating-bar.js";
+import { setFileSidebarHandlers, refreshFileSidebar, toggleFileSidebar } from "./file-sidebar.js";
+import { openCommandPasteModal } from "./command-paste.js";
+import {
+  makeNewNodeWithDefaults, ensureNoOverlapForNodes, addChildNode, addSiblingNode,
+  deleteNode, indentNode, outdentNode, moveSiblingNode, toggleCollapseNode,
+  toggleTaskOnNode, toggleTaskDone, resetNodeOffset, resetAllOffsets,
+  openLeadIconPickerForSelection, selectAllNodes, copySelectedNodes,
+  cutSelectedNodes, pasteNodes, pasteInteractive, duplicateSelectedNodes, addSummaryForNode
+} from "./tree-ops.js";
+import { renderInspector } from "./inspector-panels.js";
+import { beginInlineEdit, commitInlineEdit, setupCanvasEvents, setupKeyboardAndPaste } from "./interactions.js";
+import {
+  openSearchBar, closeSearchBar, runSearch, jumpSearch, openVisioViewer,
+  openDocumentDialog, openDocumentByPath, saveActiveDocument, saveActiveSilent,
+  guardUnsavedAction, exportDocument, toggleComparePane, renderComparePane,
+  setupCompareStage, updatePerfBadge
+} from "./search-io.js";
+
+const MS = (window.MS = window.MS || {});
+
+function makeStarterSampleDoc() {
+  if (MS.Templates && MS.Templates.length) {
+    return MS.Templates[0].build();
+  }
+  return createBlankDoc();
+}
+
+export function renderTabs() {
+  const wrap = el("doc-tabs");
+  if (!wrap) return;
+  wrap.innerHTML = "";
+  state.docs.forEach((entry, idx) => {
+    const tab = document.createElement("div");
+    tab.className = "doc-tab" + (idx === state.activeDocIdx ? " active" : "");
+    const titleSpan = document.createElement("span");
+    titleSpan.className = "doc-tab-title";
+    titleSpan.textContent = (entry.doc.root.title || entry.doc.title || "未命名导图") + (entry.dirty ? " *" : "");
+    tab.appendChild(titleSpan);
+    if (state.docs.length > 1) {
+      const cls = document.createElement("span");
+      cls.className = "doc-tab-close";
+      cls.textContent = "✕";
+      cls.onclick = (e) => { e.stopPropagation(); closeDocTab(idx); };
+      tab.appendChild(cls);
+    }
+    tab.onclick = () => switchDocTab(idx);
+    wrap.appendChild(tab);
+  });
+}
+
+async function closeDocTab(idx) {
+  const target = state.docs[idx];
+  if (!target) return;
+  if (!(await guardUnsavedAction(target))) return;
+  state.docs.splice(idx, 1);
+  if (!state.docs.length) openDocInTab(createBlankDoc(), null);
+  else {
+    state.activeDocIdx = Math.max(0, Math.min(state.docs.length - 1, state.activeDocIdx));
+    clearRenderCache();
+    renderAll();
+  }
+}
+
+function switchDocTab(idx) {
+  if (idx < 0 || idx >= state.docs.length || idx === state.activeDocIdx) return;
+  state.activeDocIdx = idx;
+  clearRenderCache();
+  const doc = activeDoc();
+  if (doc) setSelection([doc.root.id], doc.root.id);
+  renderAll();
+  fitToView(true);
+}
+
+export function openDocInTab(doc, filePath) {
+  if (!doc || !doc.root) return;
+  if (MS.IO && MS.IO.sanitizeDocumentTree) MS.IO.sanitizeDocumentTree(doc);
+  if (filePath) {
+    const norm = String(filePath).toLowerCase();
+    const existIdx = state.docs.findIndex((d) => d.path && d.path.toLowerCase() === norm);
+    if (existIdx >= 0) {
+      state.docs[existIdx].doc = doc;
+      state.docs[existIdx].dirty = false;
+      state.docs[existIdx].undo = state.docs[existIdx].undo || [];
+      state.docs[existIdx].redo = state.docs[existIdx].redo || [];
+      state.activeDocIdx = existIdx;
+    } else {
+      state.docs.push({ doc, path: filePath, dirty: false, undo: [], redo: [] });
+      state.activeDocIdx = state.docs.length - 1;
+    }
+    const dirMatch = String(filePath).match(/^(.*)[\\/][^\\/]+$/);
+    if (dirMatch && dirMatch[1]) state.currentFolder = dirMatch[1];
+  } else {
+    state.docs.push({ doc, path: null, dirty: false, undo: [], redo: [] });
+    state.activeDocIdx = state.docs.length - 1;
+  }
+  clearRenderCache();
+  setSelection([doc.root.id], doc.root.id);
+  renderAll();
+  fitToView(true);
+}
+
+export function renderOutlinePane() {
+  const list = el("outline-list");
+  const doc = activeDoc();
+  if (!list || !doc || state.viewMode === "mind") return;
+  const pal = MS.PalettePresets.getById(doc.paletteId, state.settings.customPalettes);
+  MS.OutlineView.render(list, doc, state.selectedId, pal, {
+    selectNode: (id, pan) => { setSelection([id], id); renderAll({ skipHostState: true }); if (pan) panToNode(id, false); },
+    toggleCollapse: (id) => toggleCollapseNode(id),
+    toggleTaskDone: (id) => toggleTaskDone(id),
+    renameNodeLive: (id, txt) => {
+      const f = findNodeInDoc(doc, id);
+      if (f && f.node.title !== txt) { recordUndo("大纲编辑"); f.node.title = txt; renderCanvas({ skipHostState: true }); }
+    },
+    addChild: (id, edit) => addChildNode(id, edit),
+    addSibling: (id, edit) => addSiblingNode(id, edit),
+    outdentNode: (id) => outdentNode(id),
+    indentNode: (id) => indentNode(id),
+    deleteNode: (id) => deleteNode(id),
+    moveNode: (id, dir) => moveSiblingNode(id, dir)
+  }, state.selectedIds);
+}
+
+export function renderAll(opts) {
+  const op = el("outline-pane");
+  const stg = el("canvas-stage");
+  const ins = el("inspector");
+  if (op) {
+    op.classList.toggle("visible", state.viewMode === "split" || state.viewMode === "outline");
+    op.classList.toggle("full", state.viewMode === "outline");
+  }
+  if (stg) stg.style.display = state.viewMode === "outline" ? "none" : "";
+  if (ins) ins.classList.toggle("collapsed", !state.inspectorOpen);
+  if (el("focus-banner")) el("focus-banner").classList.toggle("open", !!state.focusMode);
+  if (el("mode-mind")) el("mode-mind").classList.toggle("active", state.viewMode === "mind");
+  if (el("mode-split")) el("mode-split").classList.toggle("active", state.viewMode === "split");
+  if (el("mode-outline")) el("mode-outline").classList.toggle("active", state.viewMode === "outline");
+  if (el("btn-focus")) el("btn-focus").classList.toggle("active", !!state.focusMode);
+  if (el("btn-follow")) el("btn-follow").classList.toggle("active", state.settings.safeViewportFollow !== false);
+  if (el("btn-toggle-inspector")) el("btn-toggle-inspector").classList.toggle("active", !!state.inspectorOpen);
+  if (el("btn-ai")) el("btn-ai").style.display = state.settings.aiEnabled === false ? "none" : "";
+
+  renderCanvas(opts);
+  updateFloatingBar();
+  renderTabs();
+  renderOutlinePane();
+  if (!(opts && opts.skipInspector)) renderInspector();
+  if (state.compareOpen) renderComparePane();
+  updateUndoStatusLabel();
+  updatePerfBadge();
+}
+
+function syncLocalStatePayload() {
+  const entry = activeEntry();
+  const payload = {
+    lastRunVersion: state.appVersion,
+    lastStartupChoice: state.lastStartupChoice || "reopen",
+    lastFilePath: (entry && entry.path) || (state.localState && state.localState.lastFilePath) || "",
+    fileName: (entry && entry.doc && entry.doc.root && entry.doc.root.title) || "未命名导图",
+    panX: Math.round(state.panX * 100) / 100,
+    panY: Math.round(state.panY * 100) / 100,
+    zoom: Math.round(state.zoom * 1000) / 1000,
+    selectedId: state.selectedId || "",
+    lastSnapshot: (!entry || entry.path) ? null : entry.doc
+  };
+  state.localState = payload;
+  Host.send("state.save", { state: payload });
+}
+
+export function updateToolbarResponsiveLayout() {
+  const tb = el("main-toolbar");
+  if (!tb) return;
+  const groups = Array.from(tb.querySelectorAll(".tb-group.tb-collapsible"));
+  groups.forEach((g) => g.classList.remove("is-collapsed", "menu-open"));
+  const avail = tb.clientWidth || window.innerWidth;
+  if (avail < 980 || tb.scrollWidth > avail + 4) {
+    const order = ["view", "insert", "node", "file"];
+    for (let i = 0; i < order.length; i++) {
+      const grp = groups.find((g) => g.getAttribute("data-cat") === order[i]);
+      if (grp) grp.classList.add("is-collapsed");
+      if (avail >= 800 && tb.scrollWidth <= avail + 4) break;
+    }
+  }
+}
+
+function setupToolbarAndButtons() {
+  updateToolbarResponsiveLayout();
+  window.addEventListener("resize", () => {
+    updateToolbarResponsiveLayout();
+    updateFloatingBar();
+  });
+
+  document.querySelectorAll("[data-cat-toggle]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const parent = btn.closest(".tb-collapsible");
+      if (!parent) return;
+      const wasOpen = parent.classList.contains("menu-open");
+      document.querySelectorAll(".tb-collapsible.menu-open").forEach((g) => g.classList.remove("menu-open"));
+      if (!wasOpen) parent.classList.add("menu-open");
+    });
+  });
+  window.addEventListener("click", (e) => {
+    if (!e.target.closest(".tb-collapsible")) {
+      document.querySelectorAll(".tb-collapsible.menu-open").forEach((g) => g.classList.remove("menu-open"));
+    }
+  });
+
+  // Button micro-click feedback + ripple across UI
+  document.addEventListener("pointerdown", (e) => {
+    const btn = e.target.closest("button");
+    if (!btn || btn.disabled) return;
+    btn.classList.remove("btn-clicked");
+    void btn.offsetWidth;
+    btn.classList.add("btn-clicked");
+    const rip = document.createElement("span");
+    rip.className = "ms-click-ripple";
+    btn.appendChild(rip);
+    setTimeout(() => {
+      btn.classList.remove("btn-clicked");
+      if (rip.parentNode) rip.remove();
+    }, 420);
+  });
+
+  const bind = (id, fn) => { const b = el(id); if (b) b.onclick = fn; };
+  bind("btn-new-doc", async () => {
+    if (!(await guardUnsavedAction(activeEntry()))) return;
+    openDocInTab(createBlankDoc(), null);
+  });
+  bind("btn-toggle-sidebar", () => toggleFileSidebar());
+  bind("btn-open", () => openDocumentDialog());
+  bind("btn-save", () => saveActiveDocument(false));
+  bind("btn-export", () => {
+    const doc = activeDoc();
+    if (doc) openExportModal(doc, (fmt) => exportDocument(fmt));
+  });
+  bind("btn-visio-viewer", () => openVisioViewer());
+  bind("btn-undo", () => undo());
+  bind("btn-redo", () => redo());
+  bind("undo-status-label", () => undo());
+  bind("btn-add-child", () => addChildNode(null, true));
+  bind("btn-add-sibling", () => addSiblingNode(null, true));
+  bind("btn-cmd-paste", () => openCommandPasteModal());
+  bind("btn-task", () => toggleTaskOnNode());
+  bind("btn-note", () => {
+    const doc = activeDoc(); const f = doc && findNodeInDoc(doc, state.selectedId);
+    if (f) openNoteModal(f.node, (txt) => { recordUndo("编辑备注"); f.node.note = txt; renderAll(); });
+  });
+  bind("btn-link", () => {
+    const doc = activeDoc(); const f = doc && findNodeInDoc(doc, state.selectedId);
+    if (f) openLinkModal(f.node, doc, (url) => { recordUndo("编辑链接"); f.node.link = url; renderAll(); });
+  });
+  bind("btn-image", async () => {
+    const doc = activeDoc(); const f = doc && findNodeInDoc(doc, state.selectedId);
+    if (!f) return;
+    const res = await Host.request("image.pick");
+    if (res && !res.canceled && res.dataUrl) {
+      recordUndo("插入节点图片");
+      f.node.image = { dataUrl: res.dataUrl, width: 120, height: 84, align: "top" };
+      renderAll();
+    }
+  });
+  bind("btn-draw", () => {
+    const doc = activeDoc(); const f = doc && findNodeInDoc(doc, state.selectedId);
+    if (f) openDrawModal(f.node, (dataUrl) => { recordUndo("手绘涂鸦"); f.node.drawing = dataUrl ? { dataUrl, width: 140, height: 74 } : null; renderAll(); });
+  });
+  bind("btn-latex", () => {
+    const doc = activeDoc(); const f = doc && findNodeInDoc(doc, state.selectedId);
+    if (f) openLatexModal(f.node, (tex) => { recordUndo("编辑公式"); f.node.latex = tex; renderAll(); });
+  });
+  bind("btn-lead-icon", () => openLeadIconPickerForSelection());
+  bind("btn-sticker", () => {
+    const doc = activeDoc(); const f = doc && findNodeInDoc(doc, state.selectedId);
+    if (!f) return;
+    openStickerModal(f.node, (sid) => {
+      recordUndo("切换贴纸"); f.node.stickers = f.node.stickers || [];
+      const idx = f.node.stickers.indexOf(sid);
+      if (idx >= 0) f.node.stickers.splice(idx, 1); else f.node.stickers.push(sid);
+      renderAll();
+    }, () => { recordUndo("清空贴纸"); f.node.stickers = []; renderAll(); });
+  });
+  bind("btn-assoc", () => {
+    state.pendingAssocFromId = state.selectedId;
+    showToast("请点击目标节点建立关联线");
+  });
+  bind("btn-summary", () => addSummaryForNode());
+  bind("mode-mind", () => { state.viewMode = "mind"; renderAll(); fitToView(false); });
+  bind("mode-split", () => { state.viewMode = "split"; renderAll(); fitToView(false); });
+  bind("mode-outline", () => { state.viewMode = "outline"; renderAll(); });
+  bind("btn-outline-expand", () => {
+    const doc = activeDoc(); if (!doc) return;
+    recordUndo("展开大纲"); (function w(n) { n.collapsed = false; (n.children || []).forEach(w); })(doc.root); renderAll();
+  });
+  bind("btn-outline-collapse", () => {
+    const doc = activeDoc(); if (!doc) return;
+    recordUndo("折叠大纲"); (doc.root.children || []).forEach((c) => { c.collapsed = true; }); renderAll();
+  });
+  bind("btn-ai", () => {
+    const doc = activeDoc();
+    const sel = doc && findNodeInDoc(doc, state.selectedId);
+    openAiModal(doc, sel && sel.node, state.settings, {
+      onExpandNode: (target, children) => {
+        recordUndo("AI 扩展节点");
+        target.collapsed = false;
+        target.children = (target.children || []).concat(children);
+        renderAll();
+      },
+      onApplyDoc: (newDoc) => openDocInTab(newDoc, null)
+    });
+  });
+  bind("btn-focus", () => { state.focusMode = !state.focusMode; renderAll(); });
+  bind("btn-exit-focus", () => { state.focusMode = false; renderAll(); });
+  bind("btn-follow", () => { state.settings.safeViewportFollow = !state.settings.safeViewportFollow; persistSettings(); renderAll(); });
+  bind("btn-search", () => openSearchBar());
+  bind("btn-search-close", () => closeSearchBar());
+  bind("btn-search-prev", () => jumpSearch(state.searchIdx - 1));
+  bind("btn-search-next", () => jumpSearch(state.searchIdx + 1));
+  bind("btn-compare", () => toggleComparePane());
+  bind("btn-toggle-inspector", () => { state.inspectorOpen = !state.inspectorOpen; renderAll(); });
+  bind("btn-templates", () => openTemplatesModal((tpl) => openDocInTab(tpl.build(), null)));
+  bind("btn-recent", () => openRecentModal(state.recentFiles, (p) => openDocumentByPath(p)));
+  bind("btn-shortcuts-help", () => openShortcutsModal(state.settings.shortcuts, SHORTCUT_LABELS));
+  bind("btn-contact", () => openContactDialog());
+  bind("btn-settings", () => openSettingsModalTo("general"));
+  bind("btn-tool-select", () => setToolMode("select"));
+  bind("btn-tool-pan", () => setToolMode("pan"));
+  bind("btn-zoom-in", () => { state.zoom = Math.min(3.5, state.zoom * 1.15); renderCanvas({ skipHostState: true }); updateFloatingBar(); });
+  bind("btn-zoom-out", () => { state.zoom = Math.max(0.18, state.zoom / 1.15); renderCanvas({ skipHostState: true }); updateFloatingBar(); });
+  bind("btn-fit-view", () => fitToView(false));
+  bind("btn-center-root", () => { const d = activeDoc(); if (d) panToNode(d.root.id, false); });
+
+  const sInp = el("search-input");
+  if (sInp) {
+    sInp.oninput = (e) => runSearch(e.target.value);
+    sInp.onkeydown = (e) => {
+      if (e.key === "Enter") { e.preventDefault(); jumpSearch(e.shiftKey ? state.searchIdx - 1 : state.searchIdx + 1); }
+      else if (e.key === "Escape") closeSearchBar();
+    };
+  }
+  document.querySelectorAll("[data-search-scope]").forEach((btn) => {
+    btn.onclick = () => {
+      state.searchScope = btn.getAttribute("data-search-scope");
+      document.querySelectorAll("[data-search-scope]").forEach((b) => b.classList.toggle("active", b === btn));
+      runSearch();
+    };
+  });
+  document.querySelectorAll(".insp-tab, .ins-tab").forEach((btn) => {
+    btn.onclick = () => {
+      state.inspTab = btn.getAttribute("data-insp") || btn.getAttribute("data-tab") || btn.getAttribute("data-ins-tab") || "style";
+      renderInspector();
+    };
+  });
+  if (el("modal-close")) el("modal-close").onclick = closeModal;
+}
+
+export function openSettingsModalTo(tabId, focusCtrlId) {
+  openSettingsModal(state.settings, DEFAULT_SHORTCUTS, SHORTCUT_LABELS, {
+    initialTab: tabId || "general",
+    focusControlId: focusCtrlId || "",
+    schedulerStatus: state.scheduler,
+    onRefreshFonts: async () => {
+      const res = await Host.request("fonts.list");
+      if (res && Array.isArray(res.fonts) && MS.Fonts) MS.Fonts.setSystemFonts(res.fonts);
+      return (MS.Fonts && MS.Fonts.systemFonts) || [];
+    },
+    onOpenContact: () => openContactDialog()
+  }, (nextSettings, applyNow) => {
+    const prevMode = state.settings.perfMode;
+    Object.assign(state.settings, nextSettings);
+    persistSettings();
+    if (nextSettings.perfMode !== prevMode) Host.send("scheduler.setMode", { mode: nextSettings.perfMode });
+    if (applyNow && activeDoc()) {
+      recordUndo("应用全局默认设置");
+      activeDoc().defaultFontFamily = nextSettings.defaultFontFamily || "";
+    }
+    renderAll();
+  });
+}
+
+export function openContactDialog() {
+  openContactModal({
+    appVersion: state.appVersion,
+    onCopyEmail: (addr) => {
+      if (navigator.clipboard) navigator.clipboard.writeText(addr).catch(() => {});
+      showToast("已复制邮箱 " + addr);
+    },
+    onSendMail: (url) => Host.send("shell.openExternal", { url })
+  });
+}
+
+function setupHostEvents() {
+  if (!isWebViewHost) return;
+  window.chrome.webview.addEventListener("message", async (ev) => {
+    let msg = ev.data;
+    if (typeof msg === "string") { try { msg = JSON.parse(msg); } catch (_) { return; } }
+    if (!msg) return;
+    if (msg.type === "scheduler.tick" && msg.payload) {
+      Object.assign(state.scheduler, msg.payload);
+      state.scheduler.pendingDegraded = !!msg.payload.degraded;
+      if (!state.isDraggingNode) state.scheduler.effectiveDegraded = state.scheduler.pendingDegraded;
+      updatePerfBadge();
+    } else if (msg.type === "host.requestClose") {
+      commitInlineEdit();
+      const ok = await guardUnsavedAction(activeEntry());
+      if (ok) {
+        syncLocalStatePayload();
+        Host.send("window.confirmClose");
+      }
+    }
+  });
+}
+
+async function boot() {
+  hooks.renderAll = renderAll;
+  hooks.updateFloatingBar = updateFloatingBar;
+  hooks.beginInlineEdit = beginInlineEdit;
+  hooks.renderTabs = renderTabs;
+  hooks.openDocInTab = openDocInTab;
+  hooks.openSettingsModalTo = openSettingsModalTo;
+  hooks.updatePerfBadge = updatePerfBadge;
+  hooks.onSaveSilent = saveActiveSilent;
+  hooks.onSaveState = () => {
+    if (location.search.indexOf("selftest=1") >= 0 || location.search.indexOf("bench1000=1") >= 0) return;
+    syncLocalStatePayload();
+  };
+
+  setFileSidebarHandlers({
+    onOpenPath: (p) => openDocumentByPath(p),
+    onGuardUnsaved: () => guardUnsavedAction(activeEntry()),
+    onActivePathRenamed: (oldP, newP) => {
+      state.docs.forEach((d) => { if (d.path && d.path.toLowerCase() === oldP.toLowerCase()) d.path = newP; });
+      renderTabs();
+    },
+    onClosePath: (p) => {
+      const idx = state.docs.findIndex((d) => d.path && d.path.toLowerCase() === p.toLowerCase());
+      if (idx >= 0) { state.docs.splice(idx, 1); if (!state.docs.length) openDocInTab(createBlankDoc(), null); renderAll(); }
+    }
+  });
+
+  setupCanvasEvents();
+  setupCompareStage();
+  setupToolbarAndButtons();
+  setupKeyboardAndPaste({ openSearchBar, closeSearchBar, saveActiveDocument, openDocumentDialog });
+  setupHostEvents();
+
+  let ready = { appVersion: "2.7.0", settings: {}, recentFiles: [], hasStateFile: false, localState: {}, systemDark: false };
+  try { ready = await Host.request("app.ready"); } catch (_) {}
+
+  state.appVersion = ready.appVersion || "2.7.0";
+  state.settings = Object.assign({}, state.settings, ready.settings || {});
+  if (!ready.settings || !ready.settings.autoSaveV27Migrated) {
+    state.settings.autoSaveEnabled = true;
+    state.settings.autoSaveV27Migrated = true;
+    persistSettings();
+  }
+  state.settings.shortcuts = Object.assign({}, DEFAULT_SHORTCUTS, (ready.settings && ready.settings.shortcuts) || {});
+  state.recentFiles = ready.recentFiles || [];
+  state.systemDark = !!ready.systemDark;
+  state.currentFolder = ready.defaultMindFolder || "";
+  state.hasStateFile = !!ready.hasStateFile;
+  state.localState = ready.localState || {};
+  state.changelogSection = ready.changelogSection || "";
+  if (ready.schedulerStatus) Object.assign(state.scheduler, ready.schedulerStatus);
+  applySettingsToDom();
+
+  const isBench = Number(ready.benchSeconds) > 0 || location.search.indexOf("bench1000=1") >= 0;
+  const isSelfTest = !!ready.selfTestMode || location.search.indexOf("selftest=1") >= 0;
+
+  // Defer OS font enumeration in interactive startup (<1.5s), but await in selftest mode
+  const fontsPromise = Host.request("fonts.list").then((res) => {
+    if (res && Array.isArray(res.fonts) && MS.Fonts) MS.Fonts.setSystemFonts(res.fonts);
+  }).catch(() => {});
+
+  if (ready.startupFile && ready.startupFile.content) {
+    const doc = MS.IO.importByExtension(ready.startupFile.ext || ".mind", ready.startupFile.content, ready.startupFile.name);
+    openDocInTab(doc, ready.startupFile.path);
+  } else if (isSelfTest) {
+    await fontsPromise;
+    openDocInTab(makeStarterSampleDoc(), null);
+    if (MS.SelfTest) MS.SelfTest.run();
+  } else if (isBench) {
+    openDocInTab(createBlankDoc(), null);
+    if (MS.SelfTestV27) MS.SelfTestV27.runBench1000(Number(ready.benchSeconds) || 600);
+  } else {
+    openDocInTab(createBlankDoc(), null);
+    refreshFileSidebar();
+    const ls = state.localState || {};
+    if (!state.hasStateFile || !ls.lastRunVersion || ls.lastRunVersion !== state.appVersion) {
+      openFirstLaunchModal(state.appVersion, state.changelogSection, () => syncLocalStatePayload());
+    } else if (ls.lastFilePath || ls.lastSnapshot) {
+      openStartupChoiceModal(ls, ls.lastStartupChoice || "reopen", async (choice) => {
+        state.lastStartupChoice = choice;
+        if (choice === "reopen") {
+          if (ls.lastFilePath) await openDocumentByPath(ls.lastFilePath);
+          else if (ls.lastSnapshot && ls.lastSnapshot.root) openDocInTab(cloneDoc(ls.lastSnapshot), null);
+          if (typeof ls.panX === "number" && typeof ls.panY === "number" && typeof ls.zoom === "number") {
+            state.panX = ls.panX; state.panY = ls.panY; state.zoom = ls.zoom;
+          }
+          if (ls.selectedId) setSelection([ls.selectedId], ls.selectedId);
+          renderAll();
+        }
+        syncLocalStatePayload();
+      });
+    }
+  }
+}
+
+MS.App = {
+  SHORTCUT_LABELS,
+  get state() { return state; },
+  getActiveDoc: activeDoc,
+  getLastLayout: () => hooks.lastLayout,
+  openDocInTab,
+  renderAll,
+  renderCanvas,
+  fitToView,
+  panToNode,
+  setSelection,
+  setToolMode,
+  selectAllNodes,
+  copySelectedNodes,
+  cutSelectedNodes,
+  pasteNodes,
+  pasteInteractive,
+  openVisioViewer,
+  duplicateSelectedNodes,
+  addChildNode,
+  addSiblingNode,
+  deleteNode,
+  undo,
+  redo,
+  runSearch,
+  jumpSearch,
+  openSettingsModalTo,
+  toggleTaskOnNode,
+  toggleTaskDone,
+  addSummaryForNode,
+  resetNodeOffset,
+  resetAllOffsets,
+  ensureNoOverlapForNodes,
+  openLeadIconPickerForSelection,
+  updateToolbarResponsiveLayout,
+  beginInlineEdit,
+  findNodeAndParent,
+  findNodeInDoc,
+  exportDocument,
+  openCommandPasteModal,
+  openContactDialog,
+  toggleFileSidebar,
+  toggleComparePane,
+  guardUnsavedAction,
+  saveActiveSilent,
+  syncLocalStatePayload
+};
+
+if (document.readyState === "loading") window.addEventListener("DOMContentLoaded", boot);
+else boot();
+
+window.addEventListener("error", (ev) => {
+  if (location.search.indexOf("selftest=1") >= 0) {
+    Host.send("selftest.result", {
+      passed: false,
+      totalChecks: 0,
+      checks: {},
+      errors: ["window.error: " + (ev.message || ev.error) + " @ " + ev.filename + ":" + ev.lineno]
+    });
+  }
+});
+window.addEventListener("unhandledrejection", (ev) => {
+  if (location.search.indexOf("selftest=1") >= 0) {
+    Host.send("selftest.result", {
+      passed: false,
+      totalChecks: 0,
+      checks: {},
+      errors: ["unhandledrejection: " + (ev.reason && ev.reason.stack ? ev.reason.stack : String(ev.reason))]
+    });
+  }
+});

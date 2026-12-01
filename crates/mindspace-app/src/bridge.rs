@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 use zip::write::SimpleFileOptions;
 use windows::core::{w, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM};
@@ -18,13 +19,19 @@ use windows::Win32::Networking::WinHttp::{
     WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
 };
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
+use windows::Win32::System::Registry::{
+    RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ,
+};
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{
-    FileOpenDialog, FileSaveDialog, FOLDERID_RoamingAppData, IFileOpenDialog, IFileSaveDialog,
-    KNOWN_FOLDER_FLAG, SHGetKnownFolderPath, ShellExecuteW, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM,
-    FOS_OVERWRITEPROMPT, SIGDN_FILESYSPATH,
+    FileOpenDialog, FileSaveDialog, FOLDERID_Documents, FOLDERID_LocalAppData,
+    FOLDERID_RoamingAppData, IFileOpenDialog, IFileSaveDialog, KNOWN_FOLDER_FLAG,
+    SHGetKnownFolderPath, ShellExecuteW, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM,
+    FOS_OVERWRITEPROMPT, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+const CHANGELOG_MD: &str = include_str!("../../../CHANGELOG.md");
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct RecentFile {
@@ -37,23 +44,41 @@ pub struct RecentFile {
 pub struct AppPaths {
     pub settings_path: PathBuf,
     pub recent_path: PathBuf,
+    pub local_dir: PathBuf,
+    pub state_path: PathBuf,
+    pub default_docs_dir: PathBuf,
 }
 
-pub fn get_app_paths() -> AppPaths {
-    let base = unsafe {
-        SHGetKnownFolderPath(&FOLDERID_RoamingAppData, KNOWN_FOLDER_FLAG(0), None)
+fn known_dir(id: &windows::core::GUID) -> Option<PathBuf> {
+    unsafe {
+        SHGetKnownFolderPath(id, KNOWN_FOLDER_FLAG(0), None)
             .ok()
             .and_then(|p| {
                 let s = p.to_string().ok();
                 CoTaskMemFree(Some(p.0 as *const _));
                 s.map(PathBuf::from)
             })
-            .unwrap_or_else(|| PathBuf::from("."))
-    };
+    }
+}
+
+pub fn get_app_paths() -> AppPaths {
+    let base = known_dir(&FOLDERID_RoamingAppData).unwrap_or_else(|| PathBuf::from("."));
+    let local_base = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .or_else(|| known_dir(&FOLDERID_LocalAppData))
+        .unwrap_or_else(|| PathBuf::from("."));
+    let docs_base = known_dir(&FOLDERID_Documents).unwrap_or_else(|| local_base.clone());
+
     let dir = base.join("PearMind");
     let _ = fs::create_dir_all(&dir);
+    let local_dir = local_base.join("PearMind");
+    let _ = fs::create_dir_all(&local_dir);
+    let default_docs_dir = docs_base.join("PearMind");
+    let _ = fs::create_dir_all(&default_docs_dir);
+
     let settings_path = dir.join("settings.json");
     let recent_path = dir.join("recent.json");
+    let state_path = local_dir.join("state.json");
     for legacy_name in ["Pearmin", "MindSpace"] {
         let legacy_dir = base.join(legacy_name);
         if !settings_path.exists() && legacy_dir.join("settings.json").exists() {
@@ -66,6 +91,83 @@ pub fn get_app_paths() -> AppPaths {
     AppPaths {
         settings_path,
         recent_path,
+        local_dir,
+        state_path,
+        default_docs_dir,
+    }
+}
+
+pub fn load_local_state(paths: &AppPaths) -> (bool, Value) {
+    if !paths.state_path.exists() {
+        return (false, json!({}));
+    }
+    if let Ok(raw) = fs::read_to_string(&paths.state_path) {
+        if let Ok(v) = serde_json::from_str::<Value>(&raw) {
+            if v.is_object() {
+                return (true, v);
+            }
+        }
+    }
+    (false, json!({}))
+}
+
+pub fn save_local_state(paths: &AppPaths, state_val: &Value) -> Result<(), String> {
+    if let Some(p) = paths.state_path.parent() {
+        fs::create_dir_all(p).map_err(|e| e.to_string())?;
+    }
+    let s = serde_json::to_string_pretty(state_val).map_err(|e| e.to_string())?;
+    fs::write(&paths.state_path, s.as_bytes()).map_err(|e| e.to_string())
+}
+
+pub fn delete_local_state(paths: &AppPaths) {
+    let _ = fs::remove_file(&paths.state_path);
+}
+
+pub fn extract_changelog_for_version(ver: &str) -> String {
+    let target = format!("## [{}]", ver);
+    let mut lines = Vec::new();
+    let mut in_section = false;
+    for line in CHANGELOG_MD.lines() {
+        if line.trim_start().starts_with("## [") {
+            if in_section {
+                break;
+            }
+            if line.contains(&target) {
+                in_section = true;
+                lines.push(line.to_string());
+                continue;
+            }
+        } else if in_section {
+            lines.push(line.to_string());
+        }
+    }
+    if lines.is_empty() {
+        format!("## PearMind v{} 更新内容\n- 极简安装体验升级与性能/稳定性全面增强。", ver)
+    } else {
+        lines.join("\n").trim().to_string()
+    }
+}
+
+pub fn is_system_dark_mode() -> bool {
+    unsafe {
+        let mut hkey = HKEY::default();
+        let sub = w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+        if RegOpenKeyExW(HKEY_CURRENT_USER, sub, Some(0), KEY_READ, &mut hkey).is_err() {
+            return false;
+        }
+        let mut val: u32 = 1;
+        let mut len: u32 = std::mem::size_of::<u32>() as u32;
+        let ok = RegQueryValueExW(
+            hkey,
+            w!("AppsUseLightTheme"),
+            None,
+            None,
+            Some(&mut val as *mut u32 as *mut u8),
+            Some(&mut len),
+        )
+        .is_ok();
+        let _ = RegCloseKey(hkey);
+        ok && val == 0
     }
 }
 
@@ -180,8 +282,8 @@ pub fn read_document_file(path: &Path) -> Result<Value, String> {
 
 pub fn pick_open_document(owner: HWND) -> Option<PathBuf> {
     let specs: [(&str, &str); 9] = [
-        ("PearMind 及兼容导图与 Visio 格式", "*.pearmind;*.pearmin;*.mindspace;*.vsdx;*.vdx;*.md;*.markdown;*.opml;*.mm;*.itmz;*.txt"),
-        ("PearMind 思维导图 (*.pearmind;*.pearmin)", "*.pearmind;*.pearmin"),
+        ("PearMind 及兼容导图与 Visio 格式", "*.mind;*.pearmind;*.pearmin;*.mindspace;*.vsdx;*.vdx;*.md;*.markdown;*.opml;*.mm;*.itmz;*.txt"),
+        ("PearMind 思维导图 (*.mind;*.pearmind;*.pearmin)", "*.mind;*.pearmind;*.pearmin"),
         ("Microsoft Visio 绘图 (*.vsdx;*.vdx)", "*.vsdx;*.vdx"),
         ("MindSpace 兼容文档 (*.mindspace)", "*.mindspace"),
         ("Markdown (*.md;*.markdown)", "*.md;*.markdown"),
@@ -191,6 +293,154 @@ pub fn pick_open_document(owner: HWND) -> Option<PathBuf> {
         ("纯文本 (*.txt)", "*.txt"),
     ];
     show_open_dialog(owner, "打开 PearMind 思维导图或 Visio 绘图", &specs)
+}
+
+pub fn pick_folder_dialog(owner: HWND) -> Option<PathBuf> {
+    unsafe {
+        let dlg: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let opts = dlg.GetOptions().ok()?;
+        dlg.SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM).ok()?;
+        let _ = dlg.SetTitle(w!("选择要固定管理的本地导图文件夹"));
+        if dlg.Show(Some(owner)).is_err() {
+            return None;
+        }
+        let item = dlg.GetResult().ok()?;
+        let pwstr: PWSTR = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let s = pwstr.to_string().ok();
+        CoTaskMemFree(Some(pwstr.0 as *const _));
+        s.map(PathBuf::from)
+    }
+}
+
+pub fn is_supported_mind_ext(path: &Path) -> bool {
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    matches!(ext.as_str(), "mind" | "pearmind" | "pearmin" | "mindspace")
+}
+
+pub fn list_mind_files(dir: &Path) -> Result<Vec<Value>, String> {
+    if !dir.exists() {
+        return Ok(Vec::new());
+    }
+    let rd = fs::read_dir(dir).map_err(|e| format!("读取目录失败: {}", e))?;
+    let mut rows: Vec<(u64, Value)> = Vec::new();
+    for entry_res in rd {
+        let Ok(entry) = entry_res else { continue };
+        let path = entry.path();
+        if !path.is_file() || !is_supported_mind_ext(&path) {
+            continue;
+        }
+        let meta = match entry.metadata() {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+        let mod_ms = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("").to_string();
+        rows.push((
+            mod_ms,
+            json!({
+                "path": path.to_string_lossy(),
+                "name": name,
+                "size": meta.len(),
+                "modifiedMs": mod_ms
+            }),
+        ));
+    }
+    rows.sort_by(|a, b| b.0.cmp(&a.0));
+    Ok(rows.into_iter().map(|(_, v)| v).collect())
+}
+
+pub fn create_mind_file(dir: &Path, raw_name: &str, content: &str) -> Result<Value, String> {
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let clean = raw_name.trim().trim_matches(|c| matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|'));
+    let base = if clean.is_empty() { "新建导图" } else { clean };
+    let lower = base.to_ascii_lowercase();
+    let filename = if lower.ends_with(".mind") || lower.ends_with(".pearmind") {
+        base.to_string()
+    } else {
+        format!("{}.mind", base)
+    };
+    let mut target = dir.join(&filename);
+    let mut idx = 1usize;
+    while target.exists() {
+        let stem = Path::new(&filename).file_stem().and_then(|s| s.to_str()).unwrap_or("新建导图");
+        let ext = Path::new(&filename).extension().and_then(|s| s.to_str()).unwrap_or("mind");
+        target = dir.join(format!("{} ({}).{}", stem, idx, ext));
+        idx += 1;
+    }
+    fs::write(&target, content.as_bytes()).map_err(|e| e.to_string())?;
+    Ok(json!({
+        "path": target.to_string_lossy(),
+        "name": target.file_name().and_then(|s| s.to_str()).unwrap_or("new.mind")
+    }))
+}
+
+pub fn rename_mind_file(old_path: &Path, new_name: &str) -> Result<Value, String> {
+    if !old_path.exists() {
+        return Err("原文件不存在".to_string());
+    }
+    let clean = new_name.trim().trim_matches(|c| matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|'));
+    if clean.is_empty() {
+        return Err("文件名不能为空".to_string());
+    }
+    let old_ext = old_path.extension().and_then(|s| s.to_str()).unwrap_or("mind");
+    let lower = clean.to_ascii_lowercase();
+    let final_name = if lower.ends_with(".mind") || lower.ends_with(".pearmind") || lower.ends_with(".pearmin") || lower.ends_with(".mindspace") {
+        clean.to_string()
+    } else {
+        format!("{}.{}", clean, old_ext)
+    };
+    let parent = old_path.parent().ok_or_else(|| "无效路径".to_string())?;
+    let new_path = parent.join(&final_name);
+    if new_path.exists() && new_path != old_path {
+        return Err(format!("同名文件已存在: {}", final_name));
+    }
+    fs::rename(old_path, &new_path).map_err(|e| e.to_string())?;
+    Ok(json!({
+        "oldPath": old_path.to_string_lossy(),
+        "path": new_path.to_string_lossy(),
+        "name": final_name
+    }))
+}
+
+pub fn duplicate_mind_file(src_path: &Path) -> Result<Value, String> {
+    if !src_path.exists() {
+        return Err("原文件不存在".to_string());
+    }
+    let parent = src_path.parent().ok_or_else(|| "无效路径".to_string())?;
+    let stem = src_path.file_stem().and_then(|s| s.to_str()).unwrap_or("导图");
+    let ext = src_path.extension().and_then(|s| s.to_str()).unwrap_or("mind");
+    let mut dst = parent.join(format!("{} - 副本.{}", stem, ext));
+    let mut idx = 2usize;
+    while dst.exists() {
+        dst = parent.join(format!("{} - 副本 ({}).{}", stem, idx, ext));
+        idx += 1;
+    }
+    fs::copy(src_path, &dst).map_err(|e| e.to_string())?;
+    Ok(json!({
+        "path": dst.to_string_lossy(),
+        "name": dst.file_name().and_then(|s| s.to_str()).unwrap_or("")
+    }))
+}
+
+pub fn reveal_in_explorer(path: &Path) {
+    let target = if path.exists() { path.to_path_buf() } else if let Some(p) = path.parent() { p.to_path_buf() } else { return };
+    let arg = if target.is_file() {
+        format!("/select,\"{}\"", target.to_string_lossy())
+    } else {
+        format!("\"{}\"", target.to_string_lossy())
+    };
+    unsafe {
+        let _ = ShellExecuteW(None, w!("open"), w!("explorer.exe"), &HSTRING::from(arg), None, SW_SHOWNORMAL);
+    }
 }
 
 pub fn pick_visio_file(owner: HWND) -> Option<PathBuf> {

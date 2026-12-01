@@ -4,10 +4,10 @@
   <p><strong>快使用梨想，把你的想法都展示出来吧！</strong></p>
   <p>使用 <strong>Rust 原生 Win32 + DWM + Edge WebView2</strong> 打造的清新轻量 Windows 11 桌面思维导图、大纲与 Visio 兼容创作套件</p>
   <p>
-    <img src="https://img.shields.io/badge/Version-v2.6.0-16A34A?style=flat-square" alt="Version v2.6.0" />
+    <img src="https://img.shields.io/badge/Version-v2.7.0-16A34A?style=flat-square" alt="Version v2.7.0" />
     <img src="https://img.shields.io/badge/Core-Rust%20Native-orange?style=flat-square" alt="Rust Native" />
     <img src="https://img.shields.io/badge/Platform-Windows%2011%20x64-0078D4?style=flat-square" alt="Windows 11 x64" />
-    <img src="https://img.shields.io/badge/Portable-2.36%20MB%20Single--EXE-10B981?style=flat-square" alt="2.36 MB Portable" />
+    <img src="https://img.shields.io/badge/Portable-2.47%20MB%20Single--EXE-10B981?style=flat-square" alt="2.47 MB Portable" />
     <img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="MIT License" />
   </p>
 </div>
@@ -39,21 +39,21 @@
 
 ---
 
-## 📦 安装包下载与 MD5 校验值 (`v2.6.0`)
+## 📦 安装包下载与 MD5 校验值 (`v2.7.0`)
 
-👉 **[前往 GitHub Releases 下载最新版本 (v2.6.0)](../../releases/latest)**
+👉 **[前往 GitHub Releases 下载最新版本 (v2.7.0)](../../releases/latest)**
 
 | 分发包文件名 | 说明与适用场景 | 文件大小 | MD5 校验值 | SHA256 校验值 |
 | --- | --- | --- | --- | --- |
-| **`PearMind-Win11-Setup-v2.6.0-x64.exe`** | **Windows 11 安装与维护向导**（支持自动创建 `PearMind` 子目录，以及旧版升级 / 修复 / 卸载） | `4,638,720` B (`4.42 MB`) | `a42e5faa97eb1b2153aab66b19adfb8b` | `5594c6e61276a866855dc43de933453fd1c7f22883883b35c102dc8270978e48` |
-| **`PearMind-Win11-Portable-v2.6.0-x64.exe`** | **单文件绿色免安装版**（零外部 DLL 静态依赖，任意目录双击直接运行） | `2,473,472` B (`2.36 MB`) | `0acf60008fc822cc0f29afdea166752d` | `a0f0b48ffde6adc65a0d8d2775a0e7a6f0c4e20a6726d46bcec86c5d11cdc7c4` |
-| **`PearMind-Win11-Portable-v2.6.0-x64.zip`** | **绿色便携压缩包**（解压包含 `PearMind.exe`、`Uninstall.exe` 与离线前端资源） | `4,069,666` B (`3.88 MB`) | `cbdfe917e08fc022145d8d3b3e580bb8` | `0baea83e342bf7f2704630a66e3b30ac6137338cd6443d1b4a6774ae000fbbb6` |
+| **`PearMind-Win11-Setup-v2.7.0-x64.exe`** | **Windows 11 安装与升级向导**（极简一页安装、支持自动创建 `PearMind` 子目录，以及旧版升级 / 修复 / 卸载） | `4,736,512` B (`4.52 MB`) | `4c1053c8c2825271afcca7272329bb12` | `485ff848fac62980172345b71a97ac290f0a06d03111500d267b37a011f394f0` |
+| **`PearMind-Win11-Portable-v2.7.0-x64.exe`** | **单文件绿色免安装版**（零外部 DLL 静态依赖，任意目录双击直接运行） | `2,591,232` B (`2.47 MB`) | `3bf115029aba6d79c3453b01ed307aab` | `5f46c7175b173db684ddb4ad7b0d24c2dcd32181e773e350482931da0016b624` |
+| **`PearMind-Win11-Portable-v2.7.0-x64.zip`** | **绿色便携压缩包**（解压包含 `PearMind.exe`、`Uninstall.exe` 与离线前端资源） | `4,164,845` B (`3.97 MB`) | `dd671489d152cb946e49e2f4c7ddccac` | `eb1d297e7e66a63ff5b9ad8d7c373f7f918b1b626e1883c8da9c2d2bcab5b1c9` |
 
 完整的哈希清单亦保存于仓库根目录 [CHECKSUMS-MD5.txt](CHECKSUMS-MD5.txt)。下载后可在 PowerShell 中快速校验文件完整性：
 
 ```powershell
-Get-FileHash .\PearMind-Win11-Setup-v2.6.0-x64.exe -Algorithm MD5
-Get-FileHash .\PearMind-Win11-Portable-v2.6.0-x64.exe -Algorithm MD5
+Get-FileHash .\PearMind-Win11-Setup-v2.7.0-x64.exe -Algorithm MD5
+Get-FileHash .\PearMind-Win11-Portable-v2.7.0-x64.exe -Algorithm MD5
 ```
 
 ---
@@ -90,20 +90,27 @@ Get-FileHash .\PearMind-Win11-Portable-v2.6.0-x64.exe -Algorithm MD5
 
 ---
 
+## 🛡️ WebView2 多进程架构与 Job Object 托管机制
+
+在 Windows 任务管理器中观察到 `PearMind.exe` 下存在多个 `msedgewebview2.exe` 属于 Chromium 内核正常的沙箱多进程隔离机制（分别负责 `Browser` 主控、`Renderer` 页面渲染、`GPU` 加速、`Network` 与 `Storage` 服务），共享同一份用户数据目录且默认限制并发数（`--renderer-process-limit=2`）。`PearMind.exe` 启动即绑定 Win32 **Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`)**，无论正常退出还是意外强杀，Windows 内核均会级联销毁全部 WebView2 子进程，确保 **0 孤儿进程残留**。
+
+---
+
 ## ⚡ 纯 Rust 工程架构
 
 ```text
 ├── crates/
-│   ├── mindspace-app/         # PearMind 主桌面宿主 (Win32 窗口, DWM 深浅标题栏, WebView2 IPC, GDI 字体枚举, VSDX ZIP 打包解包, 字体/图片本地读取)
-│   ├── mindspace-installer/   # PearMind Windows 11 安装与全生命周期维护向导 (自动创建 \PearMind 子目录, 检测旧版升级/修复/卸载)
-│   ├── mindspace-uninstaller/ # 独立卸载器 (保留用户文档，清理注册表/快捷方式/安装目录)
+│   ├── mindspace-app/         # PearMind 主桌面宿主 (Win32 窗口/恢复面板, DWM 深浅标题栏, Job Object 托管, 硬件负载调度, WebView2 IPC)
+│   ├── mindspace-installer/   # PearMind Windows 11 安装与升级维护向导 (<=5 初始可见控件, 高级选项折叠, 旧版检测)
+│   ├── mindspace-uninstaller/ # 独立卸载器 (保留用户文档，清理 .mind 关联、注册表与自启项)
 │   ├── icon-gen/              # 纯 Rust 4x SSAA 矢量歪梨图标渲染器 (生成 PearMind.ico、PNG 及可编辑 SVG)
 │   └── winres-coff/           # 原生 COFF 资源编译与 PE VS_VERSION_INFO / 清单 / 图标注入
-├── src/www/                   # 离线 WebView2 前端核心 (排版引擎、SVG 渲染器、Visio XML 引擎、64 配色/54 布局/84 图标库、开源字体)
-├── docs/images/               # GitHub 展示图标、全览海报与实机特性图
-├── CHECKSUMS-MD5.txt          # v2.6.0 发布包 MD5 / SHA256 校验清单
-├── build.ps1                  # 一键生成图标、编译 Rust 产物、执行 56 项端到端自动化自检脚本
-└── VERSION                    # 统一版本源 (当前: 2.6.0)
+├── src/www/                   # 纯正 ES Modules 模块化前端 (全量 28 模块 <= 782 行，Keyed 增量 SVG 渲染与 XSS 防护)
+├── docs/images/               # GitHub 展示图标与素材
+├── perf-report.md             # 1000 节点 10 分钟实机压测数据报告
+├── CHECKSUMS-MD5.txt          # v2.7.0 发布包 MD5 / SHA256 校验清单
+├── build.ps1                  # 一键代码规范门禁、编译打包与 65 项端到端自动化自检脚本
+└── VERSION                    # 统一版本源 (当前: 2.7.0)
 ```
 
 ---
@@ -113,14 +120,14 @@ Get-FileHash .\PearMind-Win11-Portable-v2.6.0-x64.exe -Algorithm MD5
 前置环境：Windows 10/11 (x64) + Rust `stable-x86_64-pc-windows-gnu`（含 `x86_64-pc-windows-gnullvm` target）+ Edge WebView2 Runtime（Win11 系统内置）。
 
 ```powershell
-# 克隆仓库并执行一键全量构建、打包与 56 项 WebView2 自检
+# 克隆仓库并执行一键全量构建、打包与 65 项 WebView2 自检
 powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
 构建脚本将自动完成：
 1. 调用 `icon-gen` 生成官方歪梨 `.ico`、`icon.png` 及高清研究大图 (`dist\PearMind-Icons-HD\`)；
-2. 打包前端资源为自包含运行时并编译 `PearMind.exe`（便携/安装双形态）、`Uninstall.exe` 与 `PearMind-Win11-Setup-v2.6.0-x64.exe`；
-3. 自动拉起运行 **安装目录形态** 与 **独立单文件便携版**，完成全部 **56 项端到端自动化功能自检** 及安装器 `Detect -> Upgrade -> Repair -> Uninstall` 自检。
+2. 打包前端资源为自包含运行时并编译 `PearMind.exe`、`Uninstall.exe` 与 `PearMind-Win11-Setup-v2.7.0-x64.exe`；
+3. 自动运行 **安装目录形态** 与 **独立单文件便携版** 全部 **65 项端到端自动化自检**，以及 WebView2 恢复面板、Job Object 强杀回收与安装器极简 UI / 升级维护校验。
 
 ---
 

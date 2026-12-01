@@ -18,11 +18,13 @@ fn parse_ver_quad(s: &str) -> [u16; 4] {
     ]
 }
 
-const MANIFEST: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+fn build_manifest(ver_str: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
 <assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
-  <assemblyIdentity version="2.6.0.0" name="PearMind.Win11.Installer" />
+  <assemblyIdentity version="{ver}.0" name="PearMind.Win11.Installer" />
   <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
-    <application><supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}" /></application>
+    <application><supportedOS Id="{{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}}" /></application>
   </compatibility>
   <application xmlns="urn:schemas-microsoft-com:asm.v3">
     <windowsSettings>
@@ -36,12 +38,20 @@ const MANIFEST: &str = r#"<?xml version="1.0" encoding="utf-8"?>
     </dependentAssembly>
   </dependency>
 </assembly>
-"#;
+"#,
+        ver = ver_str
+    )
+}
 
 fn main() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let root = manifest_dir.parent().unwrap().parent().unwrap();
     let ver_str = read_ver_str(root);
+    assert_eq!(
+        env!("CARGO_PKG_VERSION"),
+        ver_str,
+        "Workspace Cargo.toml version must match VERSION file"
+    );
     println!("cargo:rustc-env=MINDSPACE_VERSION={}", ver_str);
     println!("cargo:rerun-if-changed={}", root.join("VERSION").display());
     println!("cargo:rerun-if-changed={}", root.join("build/PearMind.ico").display());
@@ -50,13 +60,14 @@ fn main() {
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
     let rsrc_obj = out_dir.join("installer_rsrc.o");
     let ico = root.join("build/PearMind.ico");
+    let manifest = build_manifest(&ver_str);
 
     winres_coff::build_resource_obj(
         &rsrc_obj,
         if ico.exists() { Some(ico.as_path()) } else { None },
-        Some(MANIFEST),
+        Some(&manifest),
         parse_ver_quad(&ver_str),
-        "梨想 PearMind for Windows 11 安装与维护向导",
+        "梨想 PearMind 安装程序",
         "梨想 PearMind",
     );
     println!("cargo:rustc-link-arg={}", rsrc_obj.display());

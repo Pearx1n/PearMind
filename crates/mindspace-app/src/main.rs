@@ -1,6 +1,8 @@
 #![windows_subsystem = "windows"]
 
 mod bridge;
+mod job;
+mod scheduler;
 mod webview;
 mod window;
 
@@ -16,6 +18,14 @@ use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
 
 const RUNTIME_ZIP: &[u8] = include_bytes!("../../../build/runtime.zip");
 const APP_VERSION: &str = env!("MINDSPACE_VERSION");
+
+pub struct AppLaunchConfig {
+    pub startup_file: Option<PathBuf>,
+    pub selftest_report: Option<PathBuf>,
+    pub bench_report: Option<(PathBuf, u64)>,
+    pub wv2_recovery_test: Option<PathBuf>,
+    pub job_hold_file: Option<PathBuf>,
+}
 
 fn has_complete_runtime(dir: &Path) -> bool {
     dir.join("WebView2Loader.dll").exists() && dir.join("www").join("index.html").exists()
@@ -47,21 +57,21 @@ fn bootstrap_runtime() -> Result<PathBuf, String> {
         }
     }
 
-    fs::create_dir_all(&cache_dir).map_err(|e| format!("创建运行时缓存目录失败: {}", e))?;
+    fs::create_dir_all(&cache_dir).map_err(|e| format!("创建运行时缓存失败: {}", e))?;
     let mut archive = zip::ZipArchive::new(Cursor::new(RUNTIME_ZIP))
-        .map_err(|e| format!("读取内嵌运行时资源失败: {}", e))?;
-
+        .map_err(|e| format!("读取内置运行组件失败: {}", e))?;
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
-        let Some(rel) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
-            continue;
+        let rel = match entry.enclosed_name() {
+            Some(p) => p.to_path_buf(),
+            None => continue,
         };
-        let dest = cache_dir.join(rel);
+        let dest = cache_dir.join(&rel);
         if entry.is_dir() {
             fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
         } else {
-            if let Some(p) = dest.parent() {
-                fs::create_dir_all(p).map_err(|e| e.to_string())?;
+            if let Some(parent) = dest.parent() {
+                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
             }
             let mut out = File::create(&dest).map_err(|e| e.to_string())?;
             std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
@@ -72,26 +82,57 @@ fn bootstrap_runtime() -> Result<PathBuf, String> {
 }
 
 fn main() {
+    // Bind PearMind.exe and all WebView2 child processes into a single Win32 Job Object
+    // with KILL_ON_JOB_CLOSE before any child process spawns (Requirement 8).
+    let _job_guard = job::JobGuard::bind_current_process();
+    if env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_none() {
+        env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--renderer-process-limit=2");
+    }
+
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
     }
 
-    let mut startup_file: Option<PathBuf> = None;
-    let mut selftest_report: Option<PathBuf> = None;
+    let mut cfg = AppLaunchConfig {
+        startup_file: None,
+        selftest_report: None,
+        bench_report: None,
+        wv2_recovery_test: None,
+        job_hold_file: None,
+    };
 
     let args: Vec<String> = env::args().skip(1).collect();
     let mut i = 0;
     while i < args.len() {
         if args[i].eq_ignore_ascii_case("--self-test") && i + 1 < args.len() {
-            selftest_report = Some(PathBuf::from(&args[i + 1]));
+            cfg.selftest_report = Some(PathBuf::from(&args[i + 1]));
+            i += 2;
+            continue;
+        }
+        if args[i].eq_ignore_ascii_case("--bench-1000") && i + 1 < args.len() {
+            let secs = args
+                .get(i + 2)
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(600);
+            cfg.bench_report = Some((PathBuf::from(&args[i + 1]), secs.max(2)));
+            i += if args.get(i + 2).and_then(|v| v.parse::<u64>().ok()).is_some() { 3 } else { 2 };
+            continue;
+        }
+        if args[i].eq_ignore_ascii_case("--test-wv2-recovery") && i + 1 < args.len() {
+            cfg.wv2_recovery_test = Some(PathBuf::from(&args[i + 1]));
+            i += 2;
+            continue;
+        }
+        if args[i].eq_ignore_ascii_case("--test-job-hold") && i + 1 < args.len() {
+            cfg.job_hold_file = Some(PathBuf::from(&args[i + 1]));
             i += 2;
             continue;
         }
         if !args[i].starts_with("--") {
             let p = PathBuf::from(&args[i]);
             if p.exists() {
-                startup_file = fs::canonicalize(&p).ok().or(Some(p));
+                cfg.startup_file = fs::canonicalize(&p).ok().or(Some(p));
             }
         }
         i += 1;
@@ -100,7 +141,7 @@ fn main() {
     let runtime_dir = match bootstrap_runtime() {
         Ok(d) => d,
         Err(e) => {
-            if let Some(ref rp) = selftest_report {
+            if let Some(ref rp) = cfg.selftest_report {
                 let _ = fs::write(rp, format!("{{\"passed\":false,\"errors\":[\"{}\"]}}", e.replace('"', "\\\"")));
                 unsafe { CoUninitialize() };
                 std::process::exit(1);
@@ -114,7 +155,7 @@ fn main() {
     };
 
     let www_dir = runtime_dir.join("www");
-    let code = window::run_app_window(startup_file, selftest_report, runtime_dir, www_dir);
+    let code = window::run_app_window(cfg, runtime_dir, www_dir);
     unsafe {
         CoUninitialize();
     }

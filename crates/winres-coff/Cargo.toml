@@ -1,4 +1,4 @@
 [package]
 name = "winres-coff"
-version = "2.6.0"
-edition = "2021"
+version.workspace = true
+edition.workspace = true

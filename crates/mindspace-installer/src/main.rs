@@ -8,7 +8,7 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
-use windows::core::{w, Interface, HSTRING, PCWSTR, PWSTR};
+use windows::core::{w, BOOL, Interface, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::DwmSetWindowAttribute;
 use windows::Win32::Graphics::Gdi::{
@@ -23,8 +23,9 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
-    HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_DWORD, REG_OPTION_NON_VOLATILE, REG_SZ,
+    RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegDeleteValueW, RegOpenKeyExW,
+    RegQueryValueExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, KEY_WRITE,
+    REG_DWORD, REG_OPTION_NON_VOLATILE, REG_SZ,
 };
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 use windows::Win32::UI::Controls::{
@@ -42,35 +43,37 @@ use windows::Win32::UI::Shell::{
     SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SIGDN_FILESYSPATH,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
-    GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW, LoadCursorW, LoadIconW,
-    MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, SendMessageW, SetWindowLongPtrW,
-    SetWindowTextW, ShowWindow, TranslateMessage, BM_GETCHECK, BM_SETCHECK, BS_AUTOCHECKBOX,
-    BS_AUTORADIOBUTTON, BS_DEFPUSHBUTTON, BS_PUSHBUTTON, CS_HREDRAW, CS_VREDRAW, ES_AUTOHSCROLL,
-    GWLP_USERDATA, IDC_ARROW, IDYES, MB_ICONERROR, MB_ICONQUESTION, MB_ICONWARNING, MB_OK,
-    MB_YESNO, MSG, SW_HIDE, SW_SHOWNORMAL, WM_APP, WM_COMMAND, WM_CTLCOLORSTATIC, WM_DESTROY,
-    WM_PAINT, WM_SETFONT, WNDCLASSEXW, WS_BORDER, WS_CAPTION, WS_CHILD, WS_GROUP, WS_MINIMIZEBOX,
-    WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumChildWindows,
+    GetMessageW, GetSystemMetrics, GetWindowLongPtrW, GetWindowLongW, GetWindowTextLengthW,
+    GetWindowTextW, LoadCursorW, LoadIconW, MessageBoxW, PostMessageW, PostQuitMessage,
+    RegisterClassExW, SendMessageW, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
+    TranslateMessage, BM_GETCHECK, BM_SETCHECK, BS_AUTOCHECKBOX, BS_AUTORADIOBUTTON,
+    BS_DEFPUSHBUTTON, BS_PUSHBUTTON, CS_HREDRAW, CS_VREDRAW, ES_AUTOHSCROLL, GWLP_USERDATA,
+    GWL_STYLE, IDC_ARROW, IDYES, MB_ICONERROR, MB_ICONQUESTION, MB_ICONWARNING, MB_OK, MB_YESNO,
+    MSG, SM_CXSCREEN, SM_CYSCREEN, SWP_NOMOVE, SWP_NOZORDER, SW_HIDE, SW_SHOWNORMAL, WM_APP,
+    WM_COMMAND, WM_CTLCOLORSTATIC, WM_DESTROY, WM_PAINT, WM_SETFONT, WNDCLASSEXW, WS_BORDER,
+    WS_CAPTION, WS_CHILD, WS_GROUP, WS_MINIMIZEBOX, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
 };
 
 const APP_VERSION: &str = env!("MINDSPACE_VERSION");
 const PAYLOAD_ZIP: &[u8] = include_bytes!("../../../build/payload.zip");
 const REAL_UNINSTALL_ROOT: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
+const RUN_REG_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
+const ID_DESC_LBL: isize = 100;
 const ID_PATH_EDIT: isize = 101;
-const ID_BROWSE_BTN: isize = 102;
-const ID_CHK_DESKTOP: isize = 103;
-const ID_CHK_STARTMENU: isize = 104;
-const ID_CHK_ASSOC: isize = 105;
-const ID_INSTALL_BTN: isize = 106;
-const ID_ACTUAL_LBL: isize = 107;
-const ID_STATUS_LBL: isize = 108;
-const ID_PROGRESS: isize = 109;
-const ID_DETECT_LBL: isize = 110;
-const ID_RAD_UPGRADE: isize = 111;
-const ID_RAD_REPAIR: isize = 112;
-const ID_RAD_UNINSTALL: isize = 113;
-const ID_EXIT_BTN: isize = 114;
+const ID_INSTALL_BTN: isize = 102;
+const ID_ADV_BTN: isize = 103;
+const ID_PROGRESS: isize = 104;
+const ID_BROWSE_BTN: isize = 105;
+const ID_ACTUAL_LBL: isize = 106;
+const ID_RAD_UPGRADE: isize = 107;
+const ID_RAD_REPAIR: isize = 108;
+const ID_RAD_UNINSTALL: isize = 109;
+const ID_CHK_DESKTOP: isize = 110;
+const ID_CHK_STARTMENU: isize = 111;
+const ID_CHK_ASSOC: isize = 112;
+const ID_CHK_AUTOSTART: isize = 113;
 
 const EN_KILLFOCUS_CODE: u16 = 0x0200;
 const EN_CHANGE_CODE: u16 = 0x0300;
@@ -107,25 +110,30 @@ struct TaskOutcome {
 }
 
 struct AppState {
+    hwnd: HWND,
     scale: f32,
+    #[allow(dead_code)]
     font_normal: HFONT,
     font_title: HFONT,
     bg_brush: HBRUSH,
     detected: Option<InstalledApp>,
     mode: ActionMode,
-    detect_lbl: HWND,
+    advanced_open: bool,
+    installing: bool,
+    desc_lbl: HWND,
+    path_edit: HWND,
+    install_btn: HWND,
+    adv_btn: HWND,
+    progress: HWND,
+    browse_btn: HWND,
+    actual_lbl: HWND,
     rad_upgrade: HWND,
     rad_repair: HWND,
     rad_uninstall: HWND,
-    path_edit: HWND,
-    browse_btn: HWND,
     chk_desktop: HWND,
     chk_start: HWND,
     chk_assoc: HWND,
-    actual_lbl: HWND,
-    status_lbl: HWND,
-    progress: HWND,
-    install_btn: HWND,
+    chk_autostart: HWND,
     installed_exe: Option<PathBuf>,
 }
 
@@ -289,6 +297,16 @@ fn reg_delete_tree(subkey: &str) {
     }
 }
 
+fn reg_delete_value(subkey: &str, name: &str) {
+    unsafe {
+        let mut hkey = HKEY::default();
+        if RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(subkey), Some(0), KEY_SET_VALUE, &mut hkey).is_ok() {
+            let _ = RegDeleteValueW(hkey, &HSTRING::from(name));
+            let _ = RegCloseKey(hkey);
+        }
+    }
+}
+
 fn detect_installed_with_root(uninstall_root: &str, check_default_disk_fallback: bool) -> Option<InstalledApp> {
     let candidates = [
         ("PearMind", "PearMind.exe", "梨想 PearMind", "未知版本"),
@@ -354,7 +372,7 @@ fn extract_payload_to<F: FnMut(i32)>(target_dir: &Path, mut on_progress: F) -> R
             std::io::copy(&mut file, &mut out).map_err(|e| e.to_string())?;
             total_bytes += file.size();
         }
-        on_progress(((i + 1) * 88 / total) as i32);
+        on_progress(((i + 1) * 76 / total) as i32);
     }
     Ok(total_bytes)
 }
@@ -451,6 +469,7 @@ fn register_file_association(exe_path: &Path, ico_path: &Path) {
     } else {
         format!("{},0", exe_str)
     };
+    reg_set_sz(r"Software\Classes\.mind", None, "PearMind.Document");
     reg_set_sz(r"Software\Classes\.pearmind", None, "PearMind.Document");
     reg_set_sz(r"Software\Classes\PearMind.Document", None, "梨想 PearMind 思维导图文档");
     reg_set_sz(r"Software\Classes\PearMind.Document\DefaultIcon", None, &ico_str);
@@ -507,6 +526,7 @@ fn cleanup_legacy_brand_install(uninstall_root: &str, legacy: &InstalledApp, rea
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_action_sync<F: FnMut(i32)>(
     mode: ActionMode,
     detected: Option<&InstalledApp>,
@@ -514,6 +534,7 @@ fn run_action_sync<F: FnMut(i32)>(
     mk_desktop: bool,
     mk_start: bool,
     mk_assoc: bool,
+    mk_autostart: bool,
     uninstall_root: &str,
     real_env: bool,
     mut on_progress: F,
@@ -523,7 +544,7 @@ fn run_action_sync<F: FnMut(i32)>(
     }
 
     if mode == ActionMode::UninstallOld {
-        on_progress(20);
+        on_progress(25);
         let target_app = detected.ok_or_else(|| "未检测到需要卸载的已安装版本。".to_string())?;
         if real_env {
             let legacy_key = if target_app.is_legacy_brand() {
@@ -543,17 +564,19 @@ fn run_action_sync<F: FnMut(i32)>(
                     reg_delete_tree(r"Software\Classes\Pearmin.Document");
                 }
                 _ => {
+                    reg_delete_tree(r"Software\Classes\.mind");
                     reg_delete_tree(r"Software\Classes\.pearmind");
                     reg_delete_tree(r"Software\Classes\.pearmin");
                     reg_delete_tree(r"Software\Classes\.mindspace");
                     reg_delete_tree(r"Software\Classes\PearMind.Document");
+                    reg_delete_value(RUN_REG_KEY, "PearMind");
                 }
             }
             unsafe {
                 SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None);
             }
         }
-        on_progress(55);
+        on_progress(82);
         reg_delete_tree(&format!(r"{}\{}", uninstall_root, target_app.uninstall_subkey));
         if target_app.install_dir.exists() {
             fs::remove_dir_all(&target_app.install_dir)
@@ -587,11 +610,13 @@ fn run_action_sync<F: FnMut(i32)>(
         clear_runtime_cache();
     }
 
+    on_progress(5);
     let total_bytes = extract_payload_to(&install_dir, &mut on_progress)?;
     let exe_path = install_dir.join("PearMind.exe");
     let uninstall_path = install_dir.join("Uninstall.exe");
     let ico_path = install_dir.join("PearMind.ico");
 
+    on_progress(82);
     if real_env {
         if mode == ActionMode::Upgrade {
             remove_known_shortcuts(Some("Pearmin"), false);
@@ -622,11 +647,21 @@ fn run_action_sync<F: FnMut(i32)>(
         if mk_assoc || mode == ActionMode::Repair {
             register_file_association(&exe_path, &ico_path);
         }
+        if mk_autostart {
+            reg_set_sz(
+                RUN_REG_KEY,
+                Some("PearMind"),
+                &format!("\"{}\"", exe_path.to_string_lossy()),
+            );
+        } else {
+            reg_delete_value(RUN_REG_KEY, "PearMind");
+        }
         unsafe {
             SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None);
         }
     }
 
+    on_progress(92);
     register_uninstall_entry(
         uninstall_root,
         "PearMind",
@@ -639,9 +674,9 @@ fn run_action_sync<F: FnMut(i32)>(
     on_progress(100);
 
     let msg = match mode {
-        ActionMode::Upgrade => format!("升级完成！已更新至 梨想 PearMind v{}：{}", APP_VERSION, install_dir.display()),
-        ActionMode::Repair => format!("修复完成！已恢复全部组件与文档关联：{}", install_dir.display()),
-        _ => format!("安装完成！已部署到：{}", install_dir.display()),
+        ActionMode::Upgrade => format!("升级完成！已更新至 梨想 PearMind v{}", APP_VERSION),
+        ActionMode::Repair => "修复完成！全部组件已恢复正常。".to_string(),
+        _ => "安装完成！点击「开始使用」立即开启 梨想 PearMind。".to_string(),
     };
     Ok(TaskOutcome {
         mode,
@@ -702,70 +737,105 @@ fn update_actual_dir_label(st: &AppState) {
     };
 
     let prefix = if st.mode == ActionMode::UninstallOld {
-        "将卸载的本地安装目录："
+        "将卸载目录："
     } else if st.mode == ActionMode::Repair {
-        "将修复的目标目录："
+        "修复目标："
     } else {
-        "实际安装目录（自动创建 PearMind 文件夹）："
+        "实际位置："
     };
     set_hwnd_text(st.actual_lbl, &format!("{}{}", prefix, actual.display()));
 }
 
-unsafe fn sync_mode_ui(st: &mut AppState) {
-    st.installed_exe = None;
+unsafe fn sync_layout_and_mode(st: &mut AppState) {
+    let adv = st.advanced_open && !st.installing && st.installed_exe.is_none();
     let has_det = st.detected.is_some();
+
+    let win_w = st.s(540);
+    let win_h = st.s(if adv { 468 } else { 256 });
+    let _ = SetWindowPos(st.hwnd, None, 0, 0, win_w, win_h, SWP_NOMOVE | SWP_NOZORDER);
+
+    let show_opt = if adv { SW_SHOWNORMAL } else { SW_HIDE };
+    let show_rad = if adv && has_det { SW_SHOWNORMAL } else { SW_HIDE };
+    let show_main_inputs = if st.installing || st.installed_exe.is_some() { SW_HIDE } else { SW_SHOWNORMAL };
+    let show_prog = if st.installing { SW_SHOWNORMAL } else { SW_HIDE };
+
+    let _ = ShowWindow(st.desc_lbl, SW_SHOWNORMAL);
+    let _ = ShowWindow(st.path_edit, show_main_inputs);
+    let _ = ShowWindow(st.adv_btn, show_main_inputs);
+    let _ = ShowWindow(st.install_btn, SW_SHOWNORMAL);
+    let _ = ShowWindow(st.progress, show_prog);
+
+    for ctrl in [
+        st.browse_btn,
+        st.actual_lbl,
+        st.chk_desktop,
+        st.chk_start,
+        st.chk_assoc,
+        st.chk_autostart,
+    ] {
+        let _ = ShowWindow(ctrl, show_opt);
+    }
     for rad in [st.rad_upgrade, st.rad_repair, st.rad_uninstall] {
-        let _ = ShowWindow(rad, if has_det { SW_SHOWNORMAL } else { SW_HIDE });
+        let _ = ShowWindow(rad, show_rad);
         let _ = EnableWindow(rad, has_det);
     }
-    let _ = ShowWindow(st.detect_lbl, if has_det { SW_SHOWNORMAL } else { SW_HIDE });
 
-    let path_editable = st.mode == ActionMode::FreshInstall || st.mode == ActionMode::Upgrade;
-    let chk_enabled = st.mode != ActionMode::UninstallOld;
-    let _ = EnableWindow(st.path_edit, path_editable);
-    let _ = EnableWindow(st.browse_btn, path_editable);
-    let _ = EnableWindow(st.chk_desktop, chk_enabled);
-    let _ = EnableWindow(st.chk_start, chk_enabled);
-    let _ = EnableWindow(st.chk_assoc, chk_enabled);
+    let path_w = st.s(if adv { 392 } else { 492 });
+    let btn_y = st.s(if adv { 378 } else { 166 });
+    let _ = SetWindowPos(st.path_edit, None, st.s(24), st.s(124), path_w, st.s(28), SWP_NOZORDER);
+    let _ = SetWindowPos(st.adv_btn, None, st.s(24), btn_y, st.s(118), st.s(36), SWP_NOZORDER);
+    let _ = SetWindowPos(st.install_btn, None, st.s(374), btn_y, st.s(142), st.s(36), SWP_NOZORDER);
 
-    if let Some(ref det) = st.detected {
-        if st.mode == ActionMode::Repair || st.mode == ActionMode::UninstallOld {
-            set_hwnd_text(st.path_edit, &det.install_dir.to_string_lossy());
-        } else if st.mode == ActionMode::Upgrade {
-            let target = if det.is_legacy_brand() {
-                det.install_dir
-                    .parent()
-                    .unwrap_or_else(|| Path::new("C:\\"))
-                    .join("PearMind")
-            } else {
-                det.install_dir.clone()
+    set_hwnd_text(st.adv_btn, if adv { "收起设置 ▴" } else { "高级设置 ▾" });
+
+    if !st.installing && st.installed_exe.is_none() {
+        let path_editable = st.mode == ActionMode::FreshInstall || st.mode == ActionMode::Upgrade;
+        let chk_enabled = st.mode != ActionMode::UninstallOld;
+        let _ = EnableWindow(st.path_edit, path_editable);
+        let _ = EnableWindow(st.browse_btn, path_editable);
+        let _ = EnableWindow(st.chk_desktop, chk_enabled);
+        let _ = EnableWindow(st.chk_start, chk_enabled);
+        let _ = EnableWindow(st.chk_assoc, chk_enabled);
+        let _ = EnableWindow(st.chk_autostart, chk_enabled);
+
+        if let Some(ref det) = st.detected {
+            if st.mode == ActionMode::Repair || st.mode == ActionMode::UninstallOld {
+                set_hwnd_text(st.path_edit, &det.install_dir.to_string_lossy());
+            } else if st.mode == ActionMode::Upgrade {
+                let target = if det.is_legacy_brand() {
+                    det.install_dir
+                        .parent()
+                        .unwrap_or_else(|| Path::new("C:\\"))
+                        .join("PearMind")
+                } else {
+                    det.install_dir.clone()
+                };
+                set_hwnd_text(st.path_edit, &target.to_string_lossy());
+            }
+        }
+
+        if let Some(ref det) = st.detected {
+            let desc = match st.mode {
+                ActionMode::Upgrade => format!("检测到已安装 v{}，是否升级到 v{}？", det.version, APP_VERSION),
+                ActionMode::Repair => format!("已选择修复 v{}（恢复运行组件与文件关联）", det.version),
+                ActionMode::UninstallOld => format!("已选择卸载 v{}（个人导图文档将完整保留）", det.version),
+                ActionMode::FreshInstall => "极简高效的 Windows 11 原生思维导图工具。".to_string(),
             };
-            set_hwnd_text(st.path_edit, &target.to_string_lossy());
+            set_hwnd_text(st.desc_lbl, &desc);
+        } else {
+            set_hwnd_text(st.desc_lbl, "清新轻量的 Windows 11 原生思维导图工具。");
         }
-    }
 
-    match st.mode {
-        ActionMode::FreshInstall => {
-            set_hwnd_text(st.install_btn, "立即安装");
-            set_hwnd_text(st.status_lbl, "准备就绪，点击“立即安装”开始部署 梨想 PearMind。");
-        }
-        ActionMode::Upgrade => {
-            set_hwnd_text(st.install_btn, "立即升级");
-            set_hwnd_text(
-                st.status_lbl,
-                &format!("将升级到 v{}，您的偏好设置与导图文件均会安全保留。", APP_VERSION),
-            );
-        }
-        ActionMode::Repair => {
-            set_hwnd_text(st.install_btn, "立即修复");
-            set_hwnd_text(st.status_lbl, "将重新覆盖核心运行组件并修复桌面快捷方式与文件关联。");
-        }
-        ActionMode::UninstallOld => {
-            set_hwnd_text(st.install_btn, "卸载老版本");
-            set_hwnd_text(st.status_lbl, "注意：将移除本地旧版程序文件夹与快捷方式（保留个人导图文档）。");
-        }
+        let btn_lbl = match st.mode {
+            ActionMode::FreshInstall => "开始安装",
+            ActionMode::Upgrade => "确认升级",
+            ActionMode::Repair => "立即修复",
+            ActionMode::UninstallOld => "确认卸载",
+        };
+        set_hwnd_text(st.install_btn, btn_lbl);
+        update_actual_dir_label(st);
     }
-    update_actual_dir_label(st);
+    let _ = InvalidateRect(Some(st.hwnd), None, true);
 }
 
 unsafe fn make_font(height: i32, bold: bool) -> HFONT {
@@ -803,8 +873,8 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                 let _ = windows::Win32::UI::WindowsAndMessaging::GetClientRect(hwnd, &mut rc);
                 FillRect(hdc, &rc, st.bg_brush);
 
-                // Top fresh pear-emerald -> spring teal gradient banner
-                let banner_h = st.s(96);
+                // Minimal fresh pear-emerald banner (single brand title + icon)
+                let banner_h = st.s(76);
                 let steps = rc.right.max(1);
                 for x in 0..steps {
                     let t = x as f32 / steps as f32;
@@ -818,16 +888,15 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                     let _ = windows::Win32::Graphics::Gdi::DeleteObject(br.into());
                 }
 
-                // Tilted Pear Logo + Brand Title
                 if let Ok(hmod) = GetModuleHandleW(None) {
                     if let Ok(icon) = LoadIconW(Some(hmod.into()), PCWSTR(1 as *const u16)) {
                         let _ = windows::Win32::UI::WindowsAndMessaging::DrawIconEx(
                             hdc,
                             st.s(22),
-                            st.s(18),
+                            st.s(16),
                             icon,
-                            st.s(58),
-                            st.s(58),
+                            st.s(44),
+                            st.s(44),
                             0,
                             None,
                             windows::Win32::UI::WindowsAndMessaging::DI_NORMAL,
@@ -839,34 +908,16 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                 SetTextColor(hdc, COLORREF(0x00FF_FFFF));
                 let old_f = windows::Win32::Graphics::Gdi::SelectObject(hdc, st.font_title.into());
                 let mut t_rc = RECT {
-                    left: st.s(94),
-                    top: st.s(18),
+                    left: st.s(78),
+                    top: st.s(22),
                     right: rc.right - st.s(20),
-                    bottom: st.s(52),
+                    bottom: st.s(60),
                 };
-                let title_str = format!("梨想 PearMind  v{}", APP_VERSION);
-                let mut title_w: Vec<u16> = title_str.encode_utf16().collect();
+                let mut title_w: Vec<u16> = format!("梨想 PearMind  v{}", APP_VERSION).encode_utf16().collect();
                 windows::Win32::Graphics::Gdi::DrawTextW(
                     hdc,
                     &mut title_w,
                     &mut t_rc,
-                    windows::Win32::Graphics::Gdi::DT_LEFT,
-                );
-
-                SetTextColor(hdc, COLORREF(0x00E4_FC_DC));
-                windows::Win32::Graphics::Gdi::SelectObject(hdc, st.font_normal.into());
-                let mut s_rc = RECT {
-                    left: st.s(96),
-                    top: st.s(54),
-                    right: rc.right - st.s(20),
-                    bottom: st.s(84),
-                };
-                let sub_str = "清新思维导图 · 支持本地版本检测 / 升级 / 修复 / 卸载旧版";
-                let mut sub_w: Vec<u16> = sub_str.encode_utf16().collect();
-                windows::Win32::Graphics::Gdi::DrawTextW(
-                    hdc,
-                    &mut sub_w,
-                    &mut s_rc,
                     windows::Win32::Graphics::Gdi::DT_LEFT,
                 );
                 windows::Win32::Graphics::Gdi::SelectObject(hdc, old_f);
@@ -881,8 +932,8 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                 SetBkMode(hdc, OPAQUE);
                 SetBkColor(hdc, COLORREF(0x00F6_FBF6));
                 let ctrl_hwnd = HWND(lparam.0 as *mut _);
-                if ctrl_hwnd == st.detect_lbl {
-                    SetTextColor(hdc, COLORREF(0x003D_80_15));
+                if ctrl_hwnd == st.desc_lbl && st.detected.is_some() {
+                    SetTextColor(hdc, COLORREF(0x0015_803D));
                 } else {
                     SetTextColor(hdc, COLORREF(0x0020_3016));
                 }
@@ -895,18 +946,18 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                 let st = &mut *ptr;
                 let id = (wparam.0 & 0xFFFF) as isize;
                 let code = ((wparam.0 >> 16) & 0xFFFF) as u16;
-                if id == ID_EXIT_BTN {
-                    let _ = DestroyWindow(hwnd);
-                    return LRESULT(0);
+                if id == ID_ADV_BTN {
+                    st.advanced_open = !st.advanced_open;
+                    sync_layout_and_mode(st);
                 } else if id == ID_RAD_UPGRADE {
                     st.mode = ActionMode::Upgrade;
-                    sync_mode_ui(st);
+                    sync_layout_and_mode(st);
                 } else if id == ID_RAD_REPAIR {
                     st.mode = ActionMode::Repair;
-                    sync_mode_ui(st);
+                    sync_layout_and_mode(st);
                 } else if id == ID_RAD_UNINSTALL {
                     st.mode = ActionMode::UninstallOld;
-                    sync_mode_ui(st);
+                    sync_layout_and_mode(st);
                 } else if id == ID_PATH_EDIT && code == EN_CHANGE_CODE {
                     update_actual_dir_label(st);
                 } else if id == ID_PATH_EDIT && code == EN_KILLFOCUS_CODE {
@@ -944,8 +995,8 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                     if st.mode == ActionMode::UninstallOld {
                         let ans = MessageBoxW(
                             Some(hwnd),
-                            w!("确认要卸载本地已安装的老版本吗？\n（程序目录将被移除，您个人保存的导图文档不会被删除）"),
-                            w!("确认卸载老版本"),
+                            w!("确认要卸载本地已安装的老版本吗？\n（程序目录将被移除，个人导图文档保留）"),
+                            w!("确认卸载"),
                             MB_YESNO | MB_ICONQUESTION,
                         );
                         if ans != IDYES {
@@ -961,19 +1012,23 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                     if st.mode == ActionMode::FreshInstall || st.mode == ActionMode::Upgrade {
                         let resolved_dir = resolve_install_dir(Path::new(&raw_dir));
                         set_hwnd_text(st.path_edit, &resolved_dir.to_string_lossy());
-                        update_actual_dir_label(st);
                     }
                     let mk_d = SendMessageW(st.chk_desktop, BM_GETCHECK, None, None).0 == 1;
                     let mk_s = SendMessageW(st.chk_start, BM_GETCHECK, None, None).0 == 1;
                     let mk_a = SendMessageW(st.chk_assoc, BM_GETCHECK, None, None).0 == 1;
+                    let mk_auto = SendMessageW(st.chk_autostart, BM_GETCHECK, None, None).0 == 1;
 
+                    // Switch to crisp 1-page in-place progress view
+                    st.advanced_open = false;
+                    st.installing = true;
+                    sync_layout_and_mode(st);
                     let _ = EnableWindow(st.install_btn, false);
-                    let _ = EnableWindow(st.browse_btn, false);
-                    let _ = EnableWindow(st.path_edit, false);
-                    let _ = EnableWindow(st.rad_upgrade, false);
-                    let _ = EnableWindow(st.rad_repair, false);
-                    let _ = EnableWindow(st.rad_uninstall, false);
-                    set_hwnd_text(st.status_lbl, "正在执行操作，请稍候...");
+                    set_hwnd_text(st.install_btn, "安装中...");
+                    set_hwnd_text(
+                        st.desc_lbl,
+                        if st.mode == ActionMode::UninstallOld { "正在卸载旧版本..." } else { "正在解压核心组件..." },
+                    );
+                    SendMessageW(st.progress, PBM_SETPOS, Some(WPARAM(5)), Some(LPARAM(0)));
 
                     let mode = st.mode;
                     let det_clone = st.detected.clone();
@@ -988,6 +1043,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                             mk_d,
                             mk_s,
                             mk_a,
+                            mk_auto,
                             REAL_UNINSTALL_ROOT,
                             true,
                             |pct| {
@@ -1013,7 +1069,18 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
         WM_APP_PROGRESS => {
             if !ptr.is_null() {
                 let st = &*ptr;
+                let pct = wparam.0 as i32;
                 SendMessageW(st.progress, PBM_SETPOS, Some(wparam), Some(LPARAM(0)));
+                let step_txt = if st.mode == ActionMode::UninstallOld {
+                    if pct < 80 { "步骤：清理旧版程序与快捷方式..." } else { "步骤：完成清理..." }
+                } else if pct <= 78 {
+                    "步骤 [1/3] 正在解压程序与离线资源..."
+                } else if pct < 100 {
+                    "步骤 [2/3] 正在注册快捷方式与文档关联..."
+                } else {
+                    "步骤 [3/3] 安装完成！"
+                };
+                set_hwnd_text(st.desc_lbl, step_txt);
             }
             LRESULT(0)
         }
@@ -1021,20 +1088,23 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             let outcome = *Box::from_raw(lparam.0 as *mut TaskOutcome);
             if !ptr.is_null() {
                 let st = &mut *ptr;
+                st.installing = false;
                 SendMessageW(st.progress, PBM_SETPOS, Some(WPARAM(100)), Some(LPARAM(0)));
-                set_hwnd_text(st.status_lbl, &outcome.message);
+                set_hwnd_text(st.desc_lbl, &outcome.message);
                 if outcome.mode == ActionMode::UninstallOld {
                     st.detected = None;
                     st.mode = ActionMode::FreshInstall;
                     let def = get_default_parent_dir().join("PearMind");
                     set_hwnd_text(st.path_edit, &def.to_string_lossy());
-                    sync_mode_ui(st);
-                    set_hwnd_text(st.status_lbl, &outcome.message);
-                    set_hwnd_text(st.install_btn, &format!("全新安装 v{}", APP_VERSION));
+                    sync_layout_and_mode(st);
+                    set_hwnd_text(st.desc_lbl, &outcome.message);
                     let _ = EnableWindow(st.install_btn, true);
                 } else {
                     st.installed_exe = outcome.launch_exe;
-                    set_hwnd_text(st.install_btn, "完成并启动 梨想");
+                    sync_layout_and_mode(st);
+                    let _ = ShowWindow(st.progress, SW_SHOWNORMAL);
+                    set_hwnd_text(st.desc_lbl, &outcome.message);
+                    set_hwnd_text(st.install_btn, "开始使用");
                     let _ = EnableWindow(st.install_btn, true);
                 }
             }
@@ -1044,8 +1114,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             let err_msg = *Box::from_raw(lparam.0 as *mut String);
             if !ptr.is_null() {
                 let st = &mut *ptr;
-                set_hwnd_text(st.status_lbl, &format!("操作失败：{}", err_msg));
-                sync_mode_ui(st);
+                st.installing = false;
+                sync_layout_and_mode(st);
+                set_hwnd_text(st.desc_lbl, &format!("操作失败：{}", err_msg));
                 let _ = EnableWindow(st.install_btn, true);
                 MessageBoxW(Some(hwnd), &HSTRING::from(err_msg), w!("操作失败"), MB_OK | MB_ICONERROR);
             }
@@ -1056,6 +1127,476 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             LRESULT(0)
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+unsafe fn create_installer_window(show: bool, detected: Option<InstalledApp>) -> (HWND, *mut AppState) {
+    let icc = INITCOMMONCONTROLSEX {
+        dwSize: std::mem::size_of::<INITCOMMONCONTROLSEX>() as u32,
+        dwICC: ICC_STANDARD_CLASSES | ICC_PROGRESS_CLASS,
+    };
+    let _ = InitCommonControlsEx(&icc);
+
+    let hinstance = GetModuleHandleW(None).unwrap();
+    let class_name = w!("PearMindInstallerWnd");
+    let wc = WNDCLASSEXW {
+        cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+        style: CS_HREDRAW | CS_VREDRAW,
+        lpfnWndProc: Some(wnd_proc),
+        hInstance: hinstance.into(),
+        hIcon: LoadIconW(Some(hinstance.into()), PCWSTR(1 as *const u16)).unwrap_or_default(),
+        hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+        lpszClassName: class_name,
+        ..Default::default()
+    };
+    RegisterClassExW(&wc);
+
+    let initial_mode = match &detected {
+        Some(det) => {
+            if det.is_legacy_brand() || compare_semver(&det.version, APP_VERSION) != Ordering::Greater {
+                ActionMode::Upgrade
+            } else {
+                ActionMode::Repair
+            }
+        }
+        None => ActionMode::FreshInstall,
+    };
+
+    let win_title = HSTRING::from(format!("梨想 PearMind v{} 安装", APP_VERSION));
+    let base_style = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+    let hwnd = CreateWindowExW(
+        Default::default(),
+        class_name,
+        &win_title,
+        if show { base_style | WS_VISIBLE } else { base_style },
+        100,
+        100,
+        540,
+        256,
+        None,
+        None,
+        Some(hinstance.into()),
+        None,
+    )
+    .unwrap();
+
+    let dpi = GetDpiForWindow(hwnd).max(96) as f32;
+    let scale = dpi / 96.0;
+    let s = |px: i32| -> i32 { (px as f32 * scale).round() as i32 };
+
+    let win_w = s(540);
+    let win_h = s(256);
+    let sw = GetSystemMetrics(SM_CXSCREEN);
+    let sh = GetSystemMetrics(SM_CYSCREEN);
+    let _ = SetWindowPos(hwnd, None, (sw - win_w) / 2, (sh - win_h) / 2, win_w, win_h, Default::default());
+
+    let round: i32 = 2;
+    let _ = DwmSetWindowAttribute(
+        hwnd,
+        windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE(33),
+        &round as *const _ as *const _,
+        4,
+    );
+
+    let font_normal = make_font(s(16), false);
+    let font_bold = make_font(s(16), true);
+    let font_title = make_font(s(24), true);
+    let bg_brush = CreateSolidBrush(COLORREF(0x00F6_FBF6));
+
+    // 4 default visible controls on main minimalist page (<= 5):
+    // 1. desc_lbl  2. path_edit  3. adv_btn  4. install_btn
+    let desc_lbl = CreateWindowExW(
+        Default::default(),
+        w!("STATIC"),
+        w!(""),
+        WS_CHILD | WS_VISIBLE,
+        s(24),
+        s(92),
+        s(492),
+        s(24),
+        Some(hwnd),
+        Some(windows::Win32::UI::WindowsAndMessaging::HMENU(ID_DESC_LBL as *mut _)),
+        Some(hinstance.into()),
+        None,
+    )
+    .unwrap();
+    set_ctrl_font(desc_lbl, font_bold);
+
+    let def_path = get_default_parent_dir().join("PearMind");
+    let path_edit = CreateWindowExW(
+        Default::default(),
+        w!("EDIT"),
+        &HSTRING::from(def_path.to_string_lossy().as_ref()),
+        WS_CHILD
+            | WS_VISIBLE
+            | WS_BORDER
+            | WS_TABSTOP
+            | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(ES_AUTOHSCROLL as u32),
+        s(24),
+        s(124),
+        s(492),
+        s(28),
+        Some(hwnd),
+        Some(windows::Win32::UI::WindowsAndMessaging::HMENU(ID_PATH_EDIT as *mut _)),
+        Some(hinstance.into()),
+        None,
+    )
+    .unwrap();
+    set_ctrl_font(path_edit, font_normal);
+
+    let adv_btn = CreateWindowExW(
+        Default::default(),
+        w!("BUTTON"),
+        w!("高级设置 ▾"),
+        WS_CHILD
+            | WS_VISIBLE
+            | WS_TABSTOP
+            | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_PUSHBUTTON as u32),
+        s(24),
+        s(166),
+        s(118),
+        s(36),
+        Some(hwnd),
+        Some(windows::Win32::UI::WindowsAndMessaging::HMENU(ID_ADV_BTN as *mut _)),
+        Some(hinstance.into()),
+        None,
+    )
+    .unwrap();
+    set_ctrl_font(adv_btn, font_normal);
+
+    let install_btn = CreateWindowExW(
+        Default::default(),
+        w!("BUTTON"),
+        w!("开始安装"),
+        WS_CHILD
+            | WS_VISIBLE
+            | WS_TABSTOP
+            | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_DEFPUSHBUTTON as u32),
+        s(374),
+        s(166),
+        s(142),
+        s(36),
+        Some(hwnd),
+        Some(windows::Win32::UI::WindowsAndMessaging::HMENU(ID_INSTALL_BTN as *mut _)),
+        Some(hinstance.into()),
+        None,
+    )
+    .unwrap();
+    set_ctrl_font(install_btn, font_bold);
+
+    // Hidden controls revealed during progress or inside "高级设置"
+    let progress = CreateWindowExW(
+        Default::default(),
+        w!("msctls_progress32"),
+        w!(""),
+        WS_CHILD,
+        s(24),
+        s(130),
+        s(492),
+        s(18),
+        Some(hwnd),
+        Some(windows::Win32::UI::WindowsAndMessaging::HMENU(ID_PROGRESS as *mut _)),
+        Some(hinstance.into()),
+        None,
+    )
+    .unwrap();
+
+    let browse_btn = CreateWindowExW(
+        Default::default(),
+        w!("BUTTON"),
+        w!("浏览..."),
+        WS_CHILD
+            | WS_TABSTOP
+            | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_PUSHBUTTON as u32),
+        s(424),
+        s(123),
+        s(92),
+        s(30),
+        Some(hwnd),
+        Some(windows::Win32::UI::WindowsAndMessaging::HMENU(ID_BROWSE_BTN as *mut _)),
+        Some(hinstance.into()),
+        None,
+    )
+    .unwrap();
+    set_ctrl_font(browse_btn, font_normal);
+
+    let actual_lbl = CreateWindowExW(
+        Default::default(),
+        w!("STATIC"),
+        w!(""),
+        WS_CHILD,
+        s(24),
+        s(160),
+        s(492),
+        s(20),
+        Some(hwnd),
+        Some(windows::Win32::UI::WindowsAndMessaging::HMENU(ID_ACTUAL_LBL as *mut _)),
+        Some(hinstance.into()),
+        None,
+    )
+    .unwrap();
+    set_ctrl_font(actual_lbl, font_normal);
+
+    let rad_upgrade = CreateWindowExW(
+        Default::default(),
+        w!("BUTTON"),
+        &HSTRING::from(format!("升级已安装版本至 v{}", APP_VERSION)),
+        WS_CHILD
+            | WS_GROUP
+            | WS_TABSTOP
+            | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_AUTORADIOBUTTON as u32),
+        s(26),
+        s(188),
+        s(480),
+        s(22),
+        Some(hwnd),
+        Some(windows::Win32::UI::WindowsAndMessaging::HMENU(ID_RAD_UPGRADE as *mut _)),
+        Some(hinstance.into()),
+        None,
+    )
+    .unwrap();
+    set_ctrl_font(rad_upgrade, font_normal);
+
+    let rad_repair = CreateWindowExW(
+        Default::default(),
+        w!("BUTTON"),
+        w!("修复已安装版本（恢复缺失组件与文档关联）"),
+        WS_CHILD | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_AUTORADIOBUTTON as u32),
+        s(26),
+        s(212),
+        s(480),
+        s(22),
+        Some(hwnd),
+        Some(windows::Win32::UI::WindowsAndMessaging::HMENU(ID_RAD_REPAIR as *mut _)),
+        Some(hinstance.into()),
+        None,
+    )
+    .unwrap();
+    set_ctrl_font(rad_repair, font_normal);
+
+    let rad_uninstall = CreateWindowExW(
+        Default::default(),
+        w!("BUTTON"),
+        w!("卸载本地版本（保留个人导图文档）"),
+        WS_CHILD | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_AUTORADIOBUTTON as u32),
+        s(26),
+        s(236),
+        s(480),
+        s(22),
+        Some(hwnd),
+        Some(windows::Win32::UI::WindowsAndMessaging::HMENU(ID_RAD_UNINSTALL as *mut _)),
+        Some(hinstance.into()),
+        None,
+    )
+    .unwrap();
+    set_ctrl_font(rad_uninstall, font_normal);
+
+    if initial_mode == ActionMode::Upgrade {
+        SendMessageW(rad_upgrade, BM_SETCHECK, Some(WPARAM(1)), Some(LPARAM(0)));
+    } else if initial_mode == ActionMode::Repair {
+        SendMessageW(rad_repair, BM_SETCHECK, Some(WPARAM(1)), Some(LPARAM(0)));
+    }
+
+    let chk_y = if detected.is_some() { 268 } else { 194 };
+    let chk_desktop = CreateWindowExW(
+        Default::default(),
+        w!("BUTTON"),
+        w!("创建桌面快捷方式"),
+        WS_CHILD
+            | WS_TABSTOP
+            | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_AUTOCHECKBOX as u32),
+        s(26),
+        s(chk_y),
+        s(230),
+        s(22),
+        Some(hwnd),
+        Some(windows::Win32::UI::WindowsAndMessaging::HMENU(ID_CHK_DESKTOP as *mut _)),
+        Some(hinstance.into()),
+        None,
+    )
+    .unwrap();
+    set_ctrl_font(chk_desktop, font_normal);
+    SendMessageW(chk_desktop, BM_SETCHECK, Some(WPARAM(1)), Some(LPARAM(0)));
+
+    let chk_start = CreateWindowExW(
+        Default::default(),
+        w!("BUTTON"),
+        w!("添加到开始菜单"),
+        WS_CHILD
+            | WS_TABSTOP
+            | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_AUTOCHECKBOX as u32),
+        s(26),
+        s(chk_y + 26),
+        s(230),
+        s(22),
+        Some(hwnd),
+        Some(windows::Win32::UI::WindowsAndMessaging::HMENU(ID_CHK_STARTMENU as *mut _)),
+        Some(hinstance.into()),
+        None,
+    )
+    .unwrap();
+    set_ctrl_font(chk_start, font_normal);
+    SendMessageW(chk_start, BM_SETCHECK, Some(WPARAM(1)), Some(LPARAM(0)));
+
+    let chk_assoc = CreateWindowExW(
+        Default::default(),
+        w!("BUTTON"),
+        w!("关联 .mind / .pearmind / .pearmin / .mindspace 文档"),
+        WS_CHILD
+            | WS_TABSTOP
+            | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_AUTOCHECKBOX as u32),
+        s(26),
+        s(chk_y + 52),
+        s(480),
+        s(22),
+        Some(hwnd),
+        Some(windows::Win32::UI::WindowsAndMessaging::HMENU(ID_CHK_ASSOC as *mut _)),
+        Some(hinstance.into()),
+        None,
+    )
+    .unwrap();
+    set_ctrl_font(chk_assoc, font_normal);
+    SendMessageW(chk_assoc, BM_SETCHECK, Some(WPARAM(1)), Some(LPARAM(0)));
+
+    let chk_autostart = CreateWindowExW(
+        Default::default(),
+        w!("BUTTON"),
+        w!("开机自动启动 PearMind"),
+        WS_CHILD
+            | WS_TABSTOP
+            | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_AUTOCHECKBOX as u32),
+        s(26),
+        s(chk_y + 78),
+        s(260),
+        s(22),
+        Some(hwnd),
+        Some(windows::Win32::UI::WindowsAndMessaging::HMENU(ID_CHK_AUTOSTART as *mut _)),
+        Some(hinstance.into()),
+        None,
+    )
+    .unwrap();
+    set_ctrl_font(chk_autostart, font_normal);
+
+    let mut state = Box::new(AppState {
+        hwnd,
+        scale,
+        font_normal,
+        font_title,
+        bg_brush,
+        detected,
+        mode: initial_mode,
+        advanced_open: false,
+        installing: false,
+        desc_lbl,
+        path_edit,
+        install_btn,
+        adv_btn,
+        progress,
+        browse_btn,
+        actual_lbl,
+        rad_upgrade,
+        rad_repair,
+        rad_uninstall,
+        chk_desktop,
+        chk_start,
+        chk_assoc,
+        chk_autostart,
+        installed_exe: None,
+    });
+    sync_layout_and_mode(&mut state);
+    let state_ptr = Box::into_raw(state);
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA, state_ptr as isize);
+
+    if show {
+        let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
+        let _ = InvalidateRect(Some(hwnd), None, true);
+    }
+    (hwnd, state_ptr)
+}
+
+unsafe fn has_ws_visible(child: HWND) -> bool {
+    ((GetWindowLongW(child, GWL_STYLE) as u32) & WS_VISIBLE.0) != 0
+}
+
+unsafe extern "system" fn count_visible_child_proc(child: HWND, lparam: LPARAM) -> BOOL {
+    if has_ws_visible(child) {
+        let cnt = &mut *(lparam.0 as *mut usize);
+        *cnt += 1;
+    }
+    BOOL(1)
+}
+
+unsafe fn count_visible_children(parent: HWND) -> usize {
+    let mut cnt = 0usize;
+    let _ = EnumChildWindows(Some(parent), Some(count_visible_child_proc), LPARAM(&mut cnt as *mut usize as isize));
+    cnt
+}
+
+fn run_ui_minimal_self_test() -> Result<String, String> {
+    unsafe {
+        // Check 1: Fresh install screen (<= 5 visible controls)
+        let (hwnd1, ptr1) = create_installer_window(false, None);
+        let init_visible = count_visible_children(hwnd1);
+        if init_visible > 5 {
+            let _ = DestroyWindow(hwnd1);
+            let _ = Box::from_raw(ptr1);
+            return Err(format!("Expected <= 5 initial visible controls, got {}", init_visible));
+        }
+
+        // Expand Advanced Settings and verify legacy options appear
+        SendMessageW(hwnd1, WM_COMMAND, Some(WPARAM(ID_ADV_BTN as usize)), Some(LPARAM(0)));
+        let st1 = &*ptr1;
+        let adv_visible = has_ws_visible(st1.browse_btn)
+            && has_ws_visible(st1.chk_desktop)
+            && has_ws_visible(st1.chk_start)
+            && has_ws_visible(st1.chk_assoc)
+            && has_ws_visible(st1.chk_autostart);
+        if !adv_visible {
+            let _ = DestroyWindow(hwnd1);
+            let _ = Box::from_raw(ptr1);
+            return Err("Advanced controls did not become visible after expanding".to_string());
+        }
+        // Collapse back -> returns to <= 5
+        SendMessageW(hwnd1, WM_COMMAND, Some(WPARAM(ID_ADV_BTN as usize)), Some(LPARAM(0)));
+        let collapsed_visible = count_visible_children(hwnd1);
+        let _ = DestroyWindow(hwnd1);
+        let _ = Box::from_raw(ptr1);
+        if collapsed_visible > 5 {
+            return Err(format!("Expected <= 5 visible controls after collapse, got {}", collapsed_visible));
+        }
+
+        // Check 2: Old version detected shows single-sentence prompt, radios hidden until expanded
+        let sim_old = InstalledApp {
+            display_name: "梨想 PearMind".to_string(),
+            version: "2.6.0".to_string(),
+            install_dir: PathBuf::from(r"C:\Programs\PearMind"),
+            uninstall_subkey: "PearMind".to_string(),
+        };
+        let (hwnd2, ptr2) = create_installer_window(false, Some(sim_old));
+        let st2 = &*ptr2;
+        let det_init_vis = count_visible_children(hwnd2);
+        let det_prompt = get_hwnd_text(st2.desc_lbl);
+        let radios_hidden = !has_ws_visible(st2.rad_upgrade)
+            && !has_ws_visible(st2.rad_repair)
+            && !has_ws_visible(st2.rad_uninstall);
+        SendMessageW(hwnd2, WM_COMMAND, Some(WPARAM(ID_ADV_BTN as usize)), Some(LPARAM(0)));
+        let radios_shown = has_ws_visible(st2.rad_upgrade)
+            && has_ws_visible(st2.rad_repair)
+            && has_ws_visible(st2.rad_uninstall);
+        let _ = DestroyWindow(hwnd2);
+        let _ = Box::from_raw(ptr2);
+
+        if det_init_vis > 5 || !det_prompt.contains("检测到已安装 v2.6.0") || !radios_hidden || !radios_shown {
+            return Err(format!(
+                "Upgrade minimal UI check failed: vis={}, prompt='{}', hidden={}, shown={}",
+                det_init_vis, det_prompt, radios_hidden, radios_shown
+            ));
+        }
+
+        Ok(format!(
+            "Installer minimal UI PASSED: initial_visible={}, upgrade_prompt='{}', advanced_toggles=ok",
+            init_visible, det_prompt
+        ))
     }
 }
 
@@ -1080,12 +1621,13 @@ fn run_maintenance_self_test(sandbox_root: &Path) -> Result<(), String> {
         return Err(format!("Expected legacy version < {}, got {:?}", APP_VERSION, det1));
     }
 
-    // 2. Upgrade legacy Pearmin -> PearMind v2.3.0
+    // 2. Upgrade legacy Pearmin -> PearMind v2.7.0
     let target_parent = sandbox_root.join("D_Soft");
     let upg = run_action_sync(
         ActionMode::Upgrade,
         Some(&det1),
         &target_parent,
+        false,
         false,
         false,
         false,
@@ -1098,7 +1640,7 @@ fn run_maintenance_self_test(sandbox_root: &Path) -> Result<(), String> {
         return Err("Upgrade did not migrate cleanly into <SelectedDir>\\PearMind".to_string());
     }
 
-    // Verify upgraded registry & detect v2.3.0
+    // Verify upgraded registry & detect v2.7.0
     let det2 = detect_installed_with_root(test_reg_root, false)
         .ok_or_else(|| "Failed to detect upgraded PearMind installation".to_string())?;
     if det2.is_legacy_brand() || det2.version != APP_VERSION {
@@ -1115,6 +1657,7 @@ fn run_maintenance_self_test(sandbox_root: &Path) -> Result<(), String> {
         false,
         false,
         false,
+        false,
         test_reg_root,
         false,
         |_| {},
@@ -1128,6 +1671,7 @@ fn run_maintenance_self_test(sandbox_root: &Path) -> Result<(), String> {
         ActionMode::UninstallOld,
         Some(&det2),
         &target_parent,
+        false,
         false,
         false,
         false,
@@ -1151,6 +1695,20 @@ fn main() {
     }
 
     let args: Vec<String> = env::args().collect();
+    if args.len() >= 2 && args[1].eq_ignore_ascii_case("--test-ui-layout") {
+        match run_ui_minimal_self_test() {
+            Ok(msg) => {
+                println!("{}", msg);
+                unsafe { CoUninitialize() };
+                return;
+            }
+            Err(e) => {
+                eprintln!("UI minimal self-test FAILED: {}", e);
+                unsafe { CoUninitialize() };
+                std::process::exit(1);
+            }
+        }
+    }
     if args.len() >= 3 && args[1].eq_ignore_ascii_case("--test-resolve") {
         let target = resolve_install_dir(Path::new(&args[2]));
         println!("{}", target.display());
@@ -1199,7 +1757,7 @@ fn main() {
                     .unwrap_or_else(get_default_parent_dir)
             });
         let mode = if detected.is_some() { ActionMode::Upgrade } else { ActionMode::FreshInstall };
-        match run_action_sync(mode, detected.as_ref(), &base_dir, true, true, true, REAL_UNINSTALL_ROOT, true, |_| {}) {
+        match run_action_sync(mode, detected.as_ref(), &base_dir, true, true, true, false, REAL_UNINSTALL_ROOT, true, |_| {}) {
             Ok(outcome) => {
                 println!("Silent {:?} succeeded: {}", outcome.mode, outcome.message);
                 unsafe { CoUninitialize() };
@@ -1214,447 +1772,15 @@ fn main() {
     }
 
     let detected = detect_installed_with_root(REAL_UNINSTALL_ROOT, true);
-    let initial_mode = match &detected {
-        Some(det) => {
-            if det.is_legacy_brand() || compare_semver(&det.version, APP_VERSION) == Ordering::Less {
-                ActionMode::Upgrade
-            } else {
-                ActionMode::Repair
-            }
-        }
-        None => ActionMode::FreshInstall,
-    };
-
     unsafe {
-        let icc = INITCOMMONCONTROLSEX {
-            dwSize: std::mem::size_of::<INITCOMMONCONTROLSEX>() as u32,
-            dwICC: ICC_STANDARD_CLASSES | ICC_PROGRESS_CLASS,
-        };
-        let _ = InitCommonControlsEx(&icc);
-
-        let hinstance = GetModuleHandleW(None).unwrap();
-        let class_name = w!("PearMindInstallerWnd");
-        let wc = WNDCLASSEXW {
-            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
-            style: CS_HREDRAW | CS_VREDRAW,
-            lpfnWndProc: Some(wnd_proc),
-            hInstance: hinstance.into(),
-            hIcon: LoadIconW(Some(hinstance.into()), PCWSTR(1 as *const u16)).unwrap_or_default(),
-            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
-            lpszClassName: class_name,
-            ..Default::default()
-        };
-        RegisterClassExW(&wc);
-
-        let win_title = HSTRING::from(format!("梨想 PearMind v{} 安装与维护向导", APP_VERSION));
-        let hwnd = CreateWindowExW(
-            Default::default(),
-            class_name,
-            &win_title,
-            WS_OVERLAPPED_FIXED(),
-            100,
-            100,
-            600,
-            560,
-            None,
-            None,
-            Some(hinstance.into()),
-            None,
-        )
-        .unwrap();
-
-        let dpi = GetDpiForWindow(hwnd).max(96) as f32;
-        let scale = dpi / 96.0;
-        let s = |px: i32| -> i32 { (px as f32 * scale).round() as i32 };
-
-        let win_w = s(600);
-        let win_h = s(560);
-        let sw = windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
-            windows::Win32::UI::WindowsAndMessaging::SM_CXSCREEN,
-        );
-        let sh = windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
-            windows::Win32::UI::WindowsAndMessaging::SM_CYSCREEN,
-        );
-        let _ = windows::Win32::UI::WindowsAndMessaging::SetWindowPos(
-            hwnd,
-            None,
-            (sw - win_w) / 2,
-            (sh - win_h) / 2,
-            win_w,
-            win_h,
-            Default::default(),
-        );
-
-        let round: i32 = 2;
-        let _ = DwmSetWindowAttribute(
-            hwnd,
-            windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE(33),
-            &round as *const _ as *const _,
-            4,
-        );
-
-        let font_normal = make_font(s(16), false);
-        let font_bold = make_font(s(16), true);
-        let font_title = make_font(s(26), true);
-        let bg_brush = CreateSolidBrush(COLORREF(0x00F6_FBF6));
-
-        let detect_text = match &detected {
-            Some(d) => {
-                let relation = match compare_semver(&d.version, APP_VERSION) {
-                    Ordering::Less => format!("发现旧版本 v{}，可升级至 v{}", d.version, APP_VERSION),
-                    Ordering::Equal => format!("已安装当前版本 v{}，可修复或卸载", d.version),
-                    Ordering::Greater => format!("已安装较新版本 v{}", d.version),
-                };
-                format!("检测到本地版本：{} — {}", d.display_name, relation)
-            }
-            None => String::new(),
-        };
-
-        let detect_lbl = CreateWindowExW(
-            Default::default(),
-            w!("STATIC"),
-            &HSTRING::from(&detect_text),
-            WS_CHILD | WS_VISIBLE,
-            s(24),
-            s(108),
-            s(544),
-            s(22),
-            Some(hwnd),
-            Some(windows::Win32::UI::WindowsAndMessaging::HMENU(ID_DETECT_LBL as *mut _)),
-            Some(hinstance.into()),
-            None,
-        )
-        .unwrap();
-        set_ctrl_font(detect_lbl, font_bold);
-
-        let rad_upgrade_text = HSTRING::from(format!("升级版本（更新至 v{}，保留用户配置与导图）", APP_VERSION));
-        let rad_upgrade = CreateWindowExW(
-            Default::default(),
-            w!("BUTTON"),
-            &rad_upgrade_text,
-            WS_CHILD
-                | WS_VISIBLE
-                | WS_GROUP
-                | WS_TABSTOP
-                | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_AUTORADIOBUTTON as u32),
-            s(26),
-            s(134),
-            s(520),
-            s(22),
-            Some(hwnd),
-            Some(windows::Win32::UI::WindowsAndMessaging::HMENU(ID_RAD_UPGRADE as *mut _)),
-            Some(hinstance.into()),
-            None,
-        )
-        .unwrap();
-        set_ctrl_font(rad_upgrade, font_normal);
-
-        let rad_repair = CreateWindowExW(
-            Default::default(),
-            w!("BUTTON"),
-            w!("修复老版本（恢复缺失组件、图标与文档关联）"),
-            WS_CHILD
-                | WS_VISIBLE
-                | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_AUTORADIOBUTTON as u32),
-            s(26),
-            s(158),
-            s(520),
-            s(22),
-            Some(hwnd),
-            Some(windows::Win32::UI::WindowsAndMessaging::HMENU(ID_RAD_REPAIR as *mut _)),
-            Some(hinstance.into()),
-            None,
-        )
-        .unwrap();
-        set_ctrl_font(rad_repair, font_normal);
-
-        let rad_uninstall = CreateWindowExW(
-            Default::default(),
-            w!("BUTTON"),
-            w!("卸载老版本（清理程序与快捷方式，保留个人导图文档）"),
-            WS_CHILD
-                | WS_VISIBLE
-                | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_AUTORADIOBUTTON as u32),
-            s(26),
-            s(182),
-            s(520),
-            s(22),
-            Some(hwnd),
-            Some(windows::Win32::UI::WindowsAndMessaging::HMENU(ID_RAD_UNINSTALL as *mut _)),
-            Some(hinstance.into()),
-            None,
-        )
-        .unwrap();
-        set_ctrl_font(rad_uninstall, font_normal);
-
-        match initial_mode {
-            ActionMode::Upgrade => {
-                SendMessageW(rad_upgrade, BM_SETCHECK, Some(WPARAM(1)), Some(LPARAM(0)));
-            }
-            ActionMode::Repair => {
-                SendMessageW(rad_repair, BM_SETCHECK, Some(WPARAM(1)), Some(LPARAM(0)));
-            }
-            _ => {}
-        }
-
-        let base_y = if detected.is_some() { 216 } else { 118 };
-
-        let lbl1 = CreateWindowExW(
-            Default::default(),
-            w!("STATIC"),
-            w!("选择安装基础目录（将自动在该目录下创建 PearMind 文件夹）："),
-            WS_CHILD | WS_VISIBLE,
-            s(24),
-            s(base_y),
-            s(544),
-            s(22),
-            Some(hwnd),
-            None,
-            Some(hinstance.into()),
-            None,
-        )
-        .unwrap();
-        set_ctrl_font(lbl1, font_normal);
-
-        let def_path = get_default_parent_dir().join("PearMind");
-        let path_edit = CreateWindowExW(
-            Default::default(),
-            w!("EDIT"),
-            &HSTRING::from(def_path.to_string_lossy().as_ref()),
-            WS_CHILD
-                | WS_VISIBLE
-                | WS_BORDER
-                | WS_TABSTOP
-                | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(ES_AUTOHSCROLL as u32),
-            s(24),
-            s(base_y + 26),
-            s(446),
-            s(28),
-            Some(hwnd),
-            Some(windows::Win32::UI::WindowsAndMessaging::HMENU(ID_PATH_EDIT as *mut _)),
-            Some(hinstance.into()),
-            None,
-        )
-        .unwrap();
-        set_ctrl_font(path_edit, font_normal);
-
-        let browse_btn = CreateWindowExW(
-            Default::default(),
-            w!("BUTTON"),
-            w!("浏览..."),
-            WS_CHILD
-                | WS_VISIBLE
-                | WS_TABSTOP
-                | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_PUSHBUTTON as u32),
-            s(480),
-            s(base_y + 25),
-            s(84),
-            s(30),
-            Some(hwnd),
-            Some(windows::Win32::UI::WindowsAndMessaging::HMENU(ID_BROWSE_BTN as *mut _)),
-            Some(hinstance.into()),
-            None,
-        )
-        .unwrap();
-        set_ctrl_font(browse_btn, font_normal);
-
-        let actual_lbl = CreateWindowExW(
-            Default::default(),
-            w!("STATIC"),
-            w!(""),
-            WS_CHILD | WS_VISIBLE,
-            s(24),
-            s(base_y + 60),
-            s(544),
-            s(22),
-            Some(hwnd),
-            Some(windows::Win32::UI::WindowsAndMessaging::HMENU(ID_ACTUAL_LBL as *mut _)),
-            Some(hinstance.into()),
-            None,
-        )
-        .unwrap();
-        set_ctrl_font(actual_lbl, font_normal);
-
-        let chk_y = base_y + 92;
-        let chk_desktop = CreateWindowExW(
-            Default::default(),
-            w!("BUTTON"),
-            w!("创建桌面快捷方式"),
-            WS_CHILD
-                | WS_VISIBLE
-                | WS_TABSTOP
-                | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_AUTOCHECKBOX as u32),
-            s(26),
-            s(chk_y),
-            s(260),
-            s(24),
-            Some(hwnd),
-            Some(windows::Win32::UI::WindowsAndMessaging::HMENU(ID_CHK_DESKTOP as *mut _)),
-            Some(hinstance.into()),
-            None,
-        )
-        .unwrap();
-        set_ctrl_font(chk_desktop, font_normal);
-        SendMessageW(chk_desktop, BM_SETCHECK, Some(WPARAM(1)), Some(LPARAM(0)));
-
-        let chk_start = CreateWindowExW(
-            Default::default(),
-            w!("BUTTON"),
-            w!("添加到开始菜单"),
-            WS_CHILD
-                | WS_VISIBLE
-                | WS_TABSTOP
-                | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_AUTOCHECKBOX as u32),
-            s(26),
-            s(chk_y + 28),
-            s(260),
-            s(24),
-            Some(hwnd),
-            Some(windows::Win32::UI::WindowsAndMessaging::HMENU(ID_CHK_STARTMENU as *mut _)),
-            Some(hinstance.into()),
-            None,
-        )
-        .unwrap();
-        set_ctrl_font(chk_start, font_normal);
-        SendMessageW(chk_start, BM_SETCHECK, Some(WPARAM(1)), Some(LPARAM(0)));
-
-        let chk_assoc = CreateWindowExW(
-            Default::default(),
-            w!("BUTTON"),
-            w!("关联 .pearmind / .pearmin / .mindspace 文档（双击直接打开）"),
-            WS_CHILD
-                | WS_VISIBLE
-                | WS_TABSTOP
-                | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_AUTOCHECKBOX as u32),
-            s(26),
-            s(chk_y + 56),
-            s(500),
-            s(24),
-            Some(hwnd),
-            Some(windows::Win32::UI::WindowsAndMessaging::HMENU(ID_CHK_ASSOC as *mut _)),
-            Some(hinstance.into()),
-            None,
-        )
-        .unwrap();
-        set_ctrl_font(chk_assoc, font_normal);
-        SendMessageW(chk_assoc, BM_SETCHECK, Some(WPARAM(1)), Some(LPARAM(0)));
-
-        let status_y = chk_y + 94;
-        let status_lbl = CreateWindowExW(
-            Default::default(),
-            w!("STATIC"),
-            w!(""),
-            WS_CHILD | WS_VISIBLE,
-            s(24),
-            s(status_y),
-            s(544),
-            s(22),
-            Some(hwnd),
-            Some(windows::Win32::UI::WindowsAndMessaging::HMENU(ID_STATUS_LBL as *mut _)),
-            Some(hinstance.into()),
-            None,
-        )
-        .unwrap();
-        set_ctrl_font(status_lbl, font_normal);
-
-        let progress = CreateWindowExW(
-            Default::default(),
-            w!("msctls_progress32"),
-            w!(""),
-            WS_CHILD | WS_VISIBLE,
-            s(24),
-            s(status_y + 28),
-            s(544),
-            s(18),
-            Some(hwnd),
-            Some(windows::Win32::UI::WindowsAndMessaging::HMENU(ID_PROGRESS as *mut _)),
-            Some(hinstance.into()),
-            None,
-        )
-        .unwrap();
-
-        let btn_y = status_y + 62;
-        let exit_btn = CreateWindowExW(
-            Default::default(),
-            w!("BUTTON"),
-            w!("退出"),
-            WS_CHILD
-                | WS_VISIBLE
-                | WS_TABSTOP
-                | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_PUSHBUTTON as u32),
-            s(298),
-            s(btn_y),
-            s(94),
-            s(36),
-            Some(hwnd),
-            Some(windows::Win32::UI::WindowsAndMessaging::HMENU(ID_EXIT_BTN as *mut _)),
-            Some(hinstance.into()),
-            None,
-        )
-        .unwrap();
-        set_ctrl_font(exit_btn, font_normal);
-
-        let install_btn = CreateWindowExW(
-            Default::default(),
-            w!("BUTTON"),
-            w!("立即安装"),
-            WS_CHILD
-                | WS_VISIBLE
-                | WS_TABSTOP
-                | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_DEFPUSHBUTTON as u32),
-            s(404),
-            s(btn_y),
-            s(164),
-            s(36),
-            Some(hwnd),
-            Some(windows::Win32::UI::WindowsAndMessaging::HMENU(ID_INSTALL_BTN as *mut _)),
-            Some(hinstance.into()),
-            None,
-        )
-        .unwrap();
-        set_ctrl_font(install_btn, font_bold);
-
-        let mut state = Box::new(AppState {
-            scale,
-            font_normal,
-            font_title,
-            bg_brush,
-            detected,
-            mode: initial_mode,
-            detect_lbl,
-            rad_upgrade,
-            rad_repair,
-            rad_uninstall,
-            path_edit,
-            browse_btn,
-            chk_desktop,
-            chk_start,
-            chk_assoc,
-            actual_lbl,
-            status_lbl,
-            progress,
-            install_btn,
-            installed_exe: None,
-        });
-        sync_mode_ui(&mut state);
-        let state_ptr = Box::into_raw(state);
-        SetWindowLongPtrW(hwnd, GWLP_USERDATA, state_ptr as isize);
-
-        let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
-        let _ = InvalidateRect(Some(hwnd), None, true);
-
+        let (hwnd, state_ptr) = create_installer_window(true, detected);
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
-
+        let _ = hwnd;
         let _ = Box::from_raw(state_ptr);
         CoUninitialize();
     }
-}
-
-#[allow(non_snake_case)]
-fn WS_OVERLAPPED_FIXED() -> windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE {
-    WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_VISIBLE
 }

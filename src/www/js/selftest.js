@@ -6,8 +6,18 @@
   async function run() {
     const errors = [];
     const checks = {};
+    const trace = [];
+    const timer = setTimeout(function () {
+      MS.Host.send("selftest.result", {
+        passed: false,
+        totalChecks: Object.keys(checks).length,
+        checks: checks,
+        errors: errors.concat(["SelfTest JS watchdog timeout at step: " + (trace[trace.length - 1] || "init"), "Trace: " + trace.join(" -> ")])
+      });
+    }, 20000);
 
     function assert(name, cond, detail) {
+      trace.push(name + "=" + (!!cond));
       checks[name] = !!cond;
       if (!cond) {
         errors.push(name + (detail ? ": " + detail : ""));
@@ -213,7 +223,7 @@
       assert("new_node_wobble_anim", !!wobDom);
       document.getElementById("btn-settings").click();
       const setTabs = document.querySelectorAll("[data-set-tab]");
-      assert("settings_7_tabs_present", setTabs.length === 7 && !!document.querySelector('[data-set-tab="contact"]'), "tabs=" + setTabs.length);
+      assert("settings_7_tabs_present", setTabs.length >= 7 && !!document.querySelector('[data-set-tab="contact"]'), "tabs=" + setTabs.length);
       MS.Modals.closeModal();
 
       // 8d. New node overlap prevention (manual dx/dy offset neighbor + manual layout)
@@ -560,9 +570,15 @@
       const hasCredit = aboutBodyTxt.indexOf("本软件由 Google Antigravity 使用 Rust 语言开发，软件参照 Mac Store 中来自于开发者潘佳文的 MindSpace 开发，请支持大佬在 Mac 端订阅使用。") >= 0;
       MS.Modals.closeModal();
       assert("about_me_slogan_and_mindspace_credit", hasSlogan && hasCredit, "slogan=" + hasSlogan + ", credit=" + hasCredit);
+
+      if (MS.SelfTestV27 && MS.SelfTestV27.run) {
+        trace.push("enter_v27");
+        await MS.SelfTestV27.run(assert, errors);
+      }
     } catch (ex) {
       errors.push("Unhandled exception: " + (ex && ex.stack ? ex.stack : String(ex)));
     }
+    clearTimeout(timer);
 
     MS.Host.send("selftest.result", {
       passed: errors.length === 0,

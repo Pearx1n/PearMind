@@ -130,8 +130,29 @@ if (Test-Path $ObjDump) {
     }
 }
 
-# 7. Installed Layout + Isolated Single-EXE Self-Tests
-Write-Host "[7/9] Running WebView2 end-to-end self-tests (installed & isolated single-EXE)..."
+# 7. Pre-Package Checks + Installed Layout + Isolated Single-EXE Self-Tests
+Write-Host "[7/9] Enforcing JS <= 800 lines, excluding docs/, and running WebView2 end-to-end self-tests..."
+$OversizeJs = Get-ChildItem (Join-Path $Root "src\www\js\*.js") | ForEach-Object {
+    $cnt = (Get-Content $_.FullName).Count
+    if ($cnt -gt 800) { "$($_.Name)=$cnt" }
+}
+if ($OversizeJs) {
+    throw "JS files exceed 800-line limit: $($OversizeJs -join ', ')"
+}
+Write-Host "  All frontend JS modules <= 800 lines check PASSED."
+
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+foreach ($zp in @((Join-Path $BuildDir "runtime.zip"), (Join-Path $BuildDir "payload.zip"))) {
+    if (Test-Path $zp) {
+        $arc = [System.IO.Compression.ZipFile]::OpenRead($zp)
+        $badEntries = $arc.Entries | Where-Object { $_.FullName -match '(^|/|\\)docs(/|\\|$)' }
+        $arc.Dispose()
+        if ($badEntries) { throw "Forbidden docs/ assets found in archive $zp" }
+    }
+}
+if (Test-Path (Join-Path $DistDir "docs")) { throw "Forbidden docs/ directory found inside $DistDir" }
+Write-Host "  Bundle size hygiene (no docs/ or docs/images in dist or zips) PASSED."
+
 $ReportPath = Join-Path $BuildDir "selftest-report.json"
 if (Test-Path $ReportPath) { Remove-Item $ReportPath -Force }
 $Proc = Start-Process -FilePath $AppExe -ArgumentList @("--self-test", $ReportPath) -Wait -PassThru
@@ -145,6 +166,44 @@ if (-not $Report.passed) {
     throw "Installed layout self-test failed assertions!"
 }
 Write-Host "  Installed layout self-test PASSED ($($Report.totalChecks) checks)."
+
+$RecovPath = Join-Path $BuildDir "wv2-recovery-report.json"
+if (Test-Path $RecovPath) { Remove-Item $RecovPath -Force }
+$RecovProc = Start-Process -FilePath $AppExe -ArgumentList @("--test-wv2-recovery", $RecovPath) -Wait -PassThru
+if ($RecovProc.ExitCode -ne 0) { throw "WebView2 recovery UI test failed with exit code $($RecovProc.ExitCode)." }
+$Recov = Get-Content $RecovPath -Raw -Encoding UTF8 | ConvertFrom-Json
+if (-not $Recov.passed -or -not $Recov.recoveryUiShown) { throw "WebView2 recovery UI check failed!" }
+Write-Host "  WebView2 graceful Win32 recovery panel test PASSED."
+
+$HoldPath = Join-Path $BuildDir "job-hold-pids.json"
+if (Test-Path $HoldPath) { Remove-Item $HoldPath -Force }
+$HoldProc = Start-Process -FilePath $AppExe -ArgumentList @("--test-job-hold", $HoldPath) -PassThru
+$WaitStart = [DateTime]::UtcNow
+while (-not (Test-Path $HoldPath) -and ([DateTime]::UtcNow - $WaitStart).TotalSeconds -lt 15) {
+    Start-Sleep -Milliseconds 150
+}
+if (-not (Test-Path $HoldPath)) {
+    try { Stop-Process -Id $HoldProc.Id -Force -ErrorAction SilentlyContinue } catch {}
+    throw "Job Object hold test did not write PID snapshot within 15s."
+}
+$HoldData = Get-Content $HoldPath -Raw -Encoding UTF8 | ConvertFrom-Json
+$TrackedChildren = @($HoldData.webviewPids | ForEach-Object { [int]$_ })
+if ($TrackedChildren.Count -eq 0) {
+    try { Stop-Process -Id $HoldProc.Id -Force -ErrorAction SilentlyContinue } catch {}
+    throw "No msedgewebview2.exe child processes observed during --test-job-hold!"
+}
+Stop-Process -Id $HoldProc.Id -Force
+$KillSw = [System.Diagnostics.Stopwatch]::StartNew()
+$Survivors = $TrackedChildren
+while ($KillSw.Elapsed.TotalSeconds -lt 5.0 -and $Survivors.Count -gt 0) {
+    Start-Sleep -Milliseconds 100
+    $Survivors = @($TrackedChildren | Where-Object { $null -ne (Get-Process -Id $_ -ErrorAction SilentlyContinue) })
+}
+$KillSw.Stop()
+if ($Survivors.Count -gt 0) {
+    throw "Job Object orphan leak! Surviving msedgewebview2.exe PIDs after force kill: $($Survivors -join ', ')"
+}
+Write-Host "  Job Object orphan termination test PASSED ($($TrackedChildren.Count) WebView2 child PIDs reaped in $([int]$KillSw.ElapsedMilliseconds)ms)."
 
 $IsoDir = Join-Path $BuildDir "isolated-single-exe"
 if (Test-Path $IsoDir) { Remove-Item $IsoDir -Recurse -Force }
@@ -193,8 +252,14 @@ foreach ($req in @("PearMind.exe", "Uninstall.exe", "WebView2Loader.dll", "PearM
 }
 Write-Host "  Verified subfolder creation: $ExpectedSub"
 
-# 9. Verify Local Version Detection, Upgrade, Repair & Uninstall Maintenance Flow
-Write-Host "[9/9] Verifying local version detection, Upgrade, Repair & Uninstall..."
+# 9. Verify Installer Minimal UI (<=5 controls), Local Version Upgrade, Repair & Uninstall Maintenance Flow
+Write-Host "[9/9] Verifying Installer minimal UI layout, Upgrade, Repair & Uninstall..."
+$UiLayoutProc = Start-Process -FilePath $SetupExe -ArgumentList @("--test-ui-layout") -Wait -PassThru
+if ($UiLayoutProc.ExitCode -ne 0) {
+    throw "Installer minimal UI layout check failed with code $($UiLayoutProc.ExitCode)."
+}
+Write-Host "  Installer minimal UI check PASSED (<= 5 initial visible controls, advanced controls collapsed)."
+
 $MaintSandbox = Join-Path $BuildDir "verify-maintenance"
 if (Test-Path $MaintSandbox) { Remove-Item $MaintSandbox -Recurse -Force }
 $MaintProc = Start-Process -FilePath $SetupExe -ArgumentList @("--test-maintenance", $MaintSandbox) -Wait -PassThru
@@ -202,6 +267,19 @@ if ($MaintProc.ExitCode -ne 0) {
     throw "Setup maintenance self-test failed with code $($MaintProc.ExitCode)."
 }
 Write-Host "  Maintenance self-test PASSED (Detect -> Upgrade -> Repair -> Uninstall)."
+
+# Generate MD5 & SHA256 verification files
+$ArtifactsToHash = @($PortableExe, $SetupExe)
+$Md5Lines = @("# PearMind v$Version Checksums (MD5 / SHA256)")
+foreach ($itemPath in $ArtifactsToHash) {
+    $fn = Split-Path $itemPath -Leaf
+    $sz = (Get-Item $itemPath).Length
+    $md5 = (Get-FileHash $itemPath -Algorithm MD5).Hash
+    $sha = (Get-FileHash $itemPath -Algorithm SHA256).Hash
+    $Md5Lines += "$md5  $fn  ($sz bytes | SHA256: $sha)"
+}
+Set-Content -Path (Join-Path $Root "CHECKSUMS-MD5.txt") -Value $Md5Lines -Encoding UTF8
+Set-Content -Path (Join-Path $DistDir "CHECKSUMS-MD5-v$Version.txt") -Value $Md5Lines -Encoding UTF8
 
 Write-Host ""
 Write-Host "=== PearMind (梨想) v$Version BUILD & VERIFICATION SUCCEEDED ==="

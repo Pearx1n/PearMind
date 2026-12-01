@@ -34,7 +34,8 @@
     "elbow-round": "圆角折线",
     "elbow-sharp": "直角折线",
     straight: "极简直线",
-    brace: "逻辑大括号"
+    brace: "逻辑大括号",
+    none: "无连线"
   };
 
   const PRESETS = [

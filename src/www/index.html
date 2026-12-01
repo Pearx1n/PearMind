@@ -5,6 +5,18 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>PearMind</title>
   <link rel="stylesheet" href="css/styles.css" />
+  <script>
+    if (location.search.indexOf("selftest=1") >= 0) {
+      window.addEventListener("error", function (ev) {
+        if (window.chrome && window.chrome.webview) {
+          window.chrome.webview.postMessage({
+            type: "selftest.result",
+            payload: { passed: false, totalChecks: 0, checks: {}, errors: ["EarlyError: " + (ev.message || "error") + " @ " + (ev.filename || "") + ":" + (ev.lineno || 0)] }
+          });
+        }
+      }, true);
+    }
+  </script>
 </head>
 <body>
   <div class="app-shell">
@@ -14,12 +26,16 @@
         <img id="brand-logo-img" src="icon.png" alt="PearMind" onerror="this.style.display='none'" />
         <span id="brand-name-text">PearMind</span>
       </div>
+      <button class="icon-btn-sm" id="btn-toggle-sidebar" title="显示 / 收起本地文件管理器">📂 文件栏</button>
       <div class="doc-tabs" id="doc-tabs"></div>
+      <span class="undo-status-pill" id="undo-status-label" title="点击撤销最近一步操作 (Ctrl+Z)">可撤销：无</span>
       <button class="icon-btn-sm" id="btn-new-doc" title="新建空白导图 (Ctrl+N)">+ 新建</button>
+      <button class="icon-btn-sm" id="btn-cmd-paste" title="粘贴思维导图大纲命令并一键生图 (Ctrl+Shift+V)">📋 命令建图</button>
       <button class="icon-btn-sm" id="btn-templates" title="从内置模板创建">模板库</button>
       <button class="icon-btn-sm" id="btn-recent" title="最近打开的导图">最近</button>
+      <button class="icon-btn-sm" id="btn-shortcuts-help" title="查看快捷键一览 (Ctrl+/)">⌨️ 快捷键</button>
       <button class="icon-btn-sm" id="btn-contact" title="联系作者与反馈想法 (pearmind@icloud.com)">💌 联系我</button>
-      <button class="icon-btn-sm" id="btn-settings" title="设置与自定义快捷键">设置</button>
+      <button class="icon-btn-sm" id="btn-settings" title="设置与性能调度">设置</button>
     </header>
 
     <!-- Main Unified Responsive Toolbar (collapses by category when narrow) -->
@@ -108,6 +124,7 @@
           <button class="tb-btn" id="btn-focus" title="聚焦演示模式 (F)">聚焦</button>
           <button class="tb-btn" id="btn-follow" title="自动跟随选中节点">跟随</button>
           <button class="tb-btn" id="btn-search" title="全局搜索 (Ctrl+F)">搜索</button>
+          <button class="tb-btn" id="btn-compare" title="双图左右对照分屏（独立缩放与滚动）">对照</button>
         </div>
       </div>
 
@@ -116,6 +133,9 @@
 
     <!-- Main Workspace -->
     <main class="workspace">
+      <!-- Typora-Style Collapsible Local File Sidebar -->
+      <aside class="file-sidebar" id="file-sidebar"></aside>
+
       <!-- Outline Pane -->
       <aside class="outline-pane" id="outline-pane">
         <div class="outline-header">
@@ -133,6 +153,11 @@
         <div class="focus-banner" id="focus-banner">
           <span>聚焦演示中 · 仅点亮当前分支</span>
           <button id="btn-exit-focus">退出聚焦</button>
+        </div>
+
+        <div class="export-progress-pill" id="export-progress-pill">
+          <span class="export-spinner"></span>
+          <span id="export-progress-text">正在准备导出...</span>
         </div>
 
         <div class="search-bar" id="search-bar">
@@ -153,6 +178,9 @@
           </div>
           <div class="search-results-list" id="search-results-list"></div>
         </div>
+
+        <!-- Floating Scrollable Node Control Bar (Requirement 4) -->
+        <div class="node-floating-bar" id="node-floating-bar" role="toolbar" aria-label="节点快捷控制栏"></div>
 
         <svg id="mindmap-svg">
           <defs id="svg-defs"></defs>
@@ -180,12 +208,27 @@
           <button class="icon-btn-sm" id="btn-zoom-in" title="放大">+</button>
           <button class="icon-btn-sm" id="btn-fit-view" title="适应画布 (Ctrl+0)">适应</button>
           <button class="icon-btn-sm" id="btn-center-root" title="回到中心主题">居中</button>
+          <span class="hud-perf-badge" id="hud-perf-badge" title="硬件负载调度状态">⚡ 均衡</span>
         </div>
 
         <div class="minimap-box" id="minimap-box" title="点击或拖拽快速定位画布">
           <svg id="minimap-svg"></svg>
         </div>
       </section>
+
+      <!-- Dual-Document Side-by-Side Comparison Pane (independent scroll/pan/zoom) -->
+      <aside class="compare-pane" id="compare-pane">
+        <div class="compare-header">
+          <select id="compare-doc-select" class="ctrl-select" style="flex:1;max-width:240px;"></select>
+          <button class="icon-btn-sm" id="btn-compare-fit" title="适应对照视图">适应</button>
+          <button class="icon-btn-sm" id="btn-compare-close" title="关闭对照分屏">✕</button>
+        </div>
+        <div class="compare-stage" id="compare-stage">
+          <svg id="compare-svg" style="width:100%;height:100%;display:block;touch-action:none;">
+            <g id="compare-viewport"></g>
+          </svg>
+        </div>
+      </aside>
 
       <!-- Right 4-Tab Format Inspector -->
       <aside class="inspector" id="inspector">
@@ -202,6 +245,7 @@
 
   <div class="note-popover" id="note-popover"></div>
   <div class="ctx-menu" id="ctx-menu"></div>
+  <div class="ctx-menu" id="file-ctx-menu"></div>
 
   <div class="modal-backdrop" id="modal-backdrop">
     <div class="modal-dialog" id="modal-dialog">
@@ -217,7 +261,8 @@
   <div class="toast" id="toast"></div>
   <div id="print-stage"></div>
 
-  <!-- Local Offline Scripts -->
+  <!-- Local Offline Libraries & Pure Modules (all <= 800 lines) -->
+  <script src="js/sanitize.js"></script>
   <script src="js/presets-layouts.js"></script>
   <script src="js/presets-palettes.js"></script>
   <script src="js/presets-stickers.js"></script>
@@ -226,11 +271,12 @@
   <script src="js/latex-lite.js"></script>
   <script src="js/io-formats.js"></script>
   <script src="js/visio-engine.js"></script>
+  <script src="js/layout-helpers.js"></script>
   <script src="js/layout-engine.js"></script>
   <script src="js/ai-assistant.js"></script>
   <script src="js/outline-view.js"></script>
-  <script src="js/ui-modals.js"></script>
-  <script src="js/app.js"></script>
+  <script type="module" src="js/main.js"></script>
   <script src="js/selftest.js"></script>
+  <script src="js/selftest-v27.js"></script>
 </body>
 </html>

@@ -39,9 +39,10 @@
 
   // --- EXPORT ---
   function toMindSpaceJson(doc) {
+    const ver = (MS.App && MS.App.state && MS.App.state.appVersion) || "2.7.0";
     return JSON.stringify({
       format: "pearmind",
-      version: "2.6.0-win11",
+      version: ver + "-win11",
       exportedAt: new Date().toISOString(),
       document: doc
     }, null, 2);
@@ -345,20 +346,54 @@
   function importByExtension(ext, content, fileName) {
     const e = String(ext || "").toLowerCase();
     const baseName = String(fileName || "导入导图").replace(/\.[^.]+$/, "");
-    if (e === ".pearmind" || e === ".pearmin" || e === ".mindspace" || e === ".json") {
+    if (e === ".mind" || e === ".pearmind" || e === ".pearmin" || e === ".mindspace" || e === ".json") {
       const obj = JSON.parse(content);
       const doc = obj.document ? obj.document : obj;
       if (!doc.root) throw new Error("无效的 梨想 PearMind 文档结构");
       if (!doc.id) doc.id = genId("doc");
+      sanitizeDocumentTree(doc);
       return doc;
     }
-    if (e === ".opml") return parseOpml(content, baseName);
-    if (e === ".mm" || e === ".itmz" || e === ".xml") {
-      if (content.indexOf("<opml") >= 0) return parseOpml(content, baseName);
-      return parseFreeMindOrIThoughts(content, baseName);
+    const imported = e === ".opml"
+      ? parseOpml(content, baseName)
+      : (e === ".mm" || e === ".itmz" || e === ".xml")
+        ? (content.indexOf("<opml") >= 0 ? parseOpml(content, baseName) : parseFreeMindOrIThoughts(content, baseName))
+        : (e === ".md" || e === ".markdown")
+          ? parseMarkdown(content, baseName)
+          : parsePlainText(content, baseName);
+    sanitizeDocumentTree(imported);
+    return imported;
+  }
+
+  function sanitizeDocumentTree(doc) {
+    if (!doc || !MS.Sanitize) return;
+    function walk(node) {
+      if (!node || typeof node !== "object") return;
+      if (typeof node.title === "string") {
+        node.title = node.title.replace(/<\s*script[\s\S]*?>[\s\S]*?<\/\s*script\s*>/gi, "");
+        if (/<\s*\/?\s*(?:script|img|svg|iframe|object|embed|style|link|meta)\b|\bon[a-z]+\s*=/i.test(node.title)) {
+          node.title = MS.Sanitize.stripTags ? MS.Sanitize.stripTags(node.title) : node.title.replace(/<[^>]*>/g, "");
+        }
+      }
+      if (node.link) node.link = MS.Sanitize.sanitizeUrl(node.link);
+      if (node.image && node.image.dataUrl) {
+        const u = String(node.image.dataUrl);
+        if (!/^data:image\/(png|jpeg|jpg|webp|gif|bmp);base64,/i.test(u)) {
+          node.image.dataUrl = "";
+        }
+      }
+      if (node.drawing && node.drawing.dataUrl) {
+        const u = String(node.drawing.dataUrl);
+        if (!/^data:image\/png;base64,/i.test(u)) {
+          node.drawing.dataUrl = "";
+        }
+      }
+      if (Array.isArray(node.children)) node.children.forEach(walk);
     }
-    if (e === ".md" || e === ".markdown") return parseMarkdown(content, baseName);
-    return parsePlainText(content, baseName);
+    walk(doc.root);
+    if (Array.isArray(doc.summaries)) {
+      doc.summaries.forEach(function (s) { if (s && s.summaryNode) walk(s.summaryNode); });
+    }
   }
 
   // Standalone vector SVG serializer & Canvas high-DPI PNG/JPG rasterizer

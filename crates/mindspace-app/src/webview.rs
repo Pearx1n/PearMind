@@ -1,4 +1,6 @@
 use crate::bridge::{self, AppPaths};
+use crate::job;
+use crate::scheduler::{HardwareScheduler, PerfMode};
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::env;
@@ -10,25 +12,29 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2, ICoreWebView2Controller, ICoreWebView2Environment, ICoreWebView2Environment6,
     ICoreWebView2Settings3, ICoreWebView2_3, ICoreWebView2_7,
     COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW, COREWEBVIEW2_PRINT_ORIENTATION_LANDSCAPE,
-    COREWEBVIEW2_PRINT_ORIENTATION_PORTRAIT,
+    COREWEBVIEW2_PRINT_ORIENTATION_PORTRAIT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
 };
 use webview2_com::{
     CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
     NewWindowRequestedEventHandler, PrintToPdfCompletedHandler, WebMessageReceivedEventHandler,
+    WebResourceRequestedEventHandler,
 };
 use windows::core::{s, w, Interface, HRESULT, HSTRING, PCWSTR};
-use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::Foundation::{GlobalFree, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::DwmSetWindowAttribute;
+use windows::Win32::Graphics::Gdi::HFONT;
+use windows::Win32::System::Com::IStream;
+use windows::Win32::System::Com::StructuredStorage::CreateStreamOnHGlobal;
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
-use windows::Win32::UI::WindowsAndMessaging::{
-    GetClientRect, KillTimer, MessageBoxW, PostMessageW, SetWindowTextW, MB_ICONERROR, MB_OK,
-    WM_APP,
-};
+use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, KillTimer, PostMessageW, SetWindowTextW, WM_APP};
 
 pub const APP_VERSION: &str = env!("MINDSPACE_VERSION");
 pub const WM_APP_POST_JSON: u32 = WM_APP + 10;
 pub const WM_APP_SELFTEST_DONE: u32 = WM_APP + 11;
 pub const WM_APP_CLOSE_NOW: u32 = WM_APP + 12;
+pub const WM_APP_ENTER_RECOVERY: u32 = WM_APP + 13;
+pub const WM_APP_RETRY_WEBVIEW: u32 = WM_APP + 14;
 pub const TIMER_SELFTEST: usize = 9001;
 
 type CreateEnvWithOptionsFn = unsafe extern "system" fn(
@@ -44,7 +50,15 @@ pub struct HostState {
     pub www_dir: PathBuf,
     pub startup_file: Option<PathBuf>,
     pub selftest_report: Option<PathBuf>,
+    pub bench_report: Option<(PathBuf, u64)>,
+    pub wv2_recovery_report: Option<PathBuf>,
+    pub job_hold_file: Option<PathBuf>,
+    pub simulate_wv2_failure: bool,
+    pub recovery_shown: bool,
+    pub recovery_ctrls: Vec<HWND>,
+    pub recovery_fonts: Vec<HFONT>,
     pub paths: AppPaths,
+    pub scheduler: HardwareScheduler,
     pub environment: Option<ICoreWebView2Environment>,
     pub controller: Option<ICoreWebView2Controller>,
     pub webview: Option<ICoreWebView2>,
@@ -55,6 +69,13 @@ pub struct HostState {
 }
 
 impl HostState {
+    pub fn is_headless(&self) -> bool {
+        self.selftest_report.is_some()
+            || self.bench_report.is_some()
+            || self.wv2_recovery_report.is_some()
+            || self.job_hold_file.is_some()
+    }
+
     pub fn post_json(&self, v: &Value) {
         if let Some(ref wv) = self.webview {
             if let Ok(s) = serde_json::to_string(v) {
@@ -93,16 +114,64 @@ impl HostState {
     }
 }
 
+fn bytes_to_istream(bytes: &[u8]) -> Option<IStream> {
+    unsafe {
+        let hmem = GlobalAlloc(GMEM_MOVEABLE, bytes.len().max(1)).ok()?;
+        let ptr = GlobalLock(hmem) as *mut u8;
+        if ptr.is_null() {
+            let _ = GlobalFree(Some(hmem));
+            return None;
+        }
+        if !bytes.is_empty() {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
+        }
+        let _ = GlobalUnlock(hmem);
+        CreateStreamOnHGlobal(hmem, true).ok()
+    }
+}
+
+fn post_worker_reply(hwnd_val: isize, req_id: String, ok: bool, data: Value, err: Option<String>) {
+    if req_id.is_empty() || hwnd_val == 0 {
+        return;
+    }
+    let msg = json!({
+        "id": req_id,
+        "type": "host.reply",
+        "ok": ok,
+        "data": data,
+        "error": err
+    });
+    if let Ok(s) = serde_json::to_string(&msg) {
+        let ptr = Box::into_raw(Box::new(s));
+        unsafe {
+            let _ = PostMessageW(
+                Some(HWND(hwnd_val as *mut _)),
+                WM_APP_POST_JSON,
+                WPARAM(0),
+                LPARAM(ptr as isize),
+            );
+        }
+    }
+}
+
 pub fn init_webview(state_rc: Rc<RefCell<HostState>>) {
-    let (hwnd, runtime_dir, www_dir, is_selftest) = {
+    let (hwnd, runtime_dir, www_dir, is_selftest, is_bench, is_ephemeral_wv2, sim_fail) = {
         let st = state_rc.borrow();
         (
             st.hwnd,
             st.runtime_dir.clone(),
             st.www_dir.clone(),
             st.selftest_report.is_some(),
+            st.bench_report.is_some(),
+            st.is_headless() && st.job_hold_file.is_none(),
+            st.simulate_wv2_failure,
         )
     };
+
+    if sim_fail {
+        handle_fatal_init(&state_rc, "模拟 WebView2 Runtime 异常或缺失（恢复引导测试）");
+        return;
+    }
 
     let loader_path = runtime_dir.join("WebView2Loader.dll");
     let create_fn: CreateEnvWithOptionsFn = unsafe {
@@ -122,7 +191,7 @@ pub fn init_webview(state_rc: Rc<RefCell<HostState>>) {
         }
     };
 
-    let user_data_dir = if is_selftest {
+    let user_data_dir = if is_ephemeral_wv2 {
         env::temp_dir().join(format!("PearMind-SelfTest-WV2-{}", std::process::id()))
     } else {
         env::var_os("LOCALAPPDATA")
@@ -147,6 +216,7 @@ pub fn init_webview(state_rc: Rc<RefCell<HostState>>) {
         st_env.borrow_mut().environment = Some(env.clone());
         let st_ctrl = st_env.clone();
         let www_clone = www_dir.clone();
+        let env_for_res = env.clone();
 
         let ctrl_handler = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(move |res, ctrl| {
             if let Err(e) = res {
@@ -190,6 +260,45 @@ pub fn init_webview(state_rc: Rc<RefCell<HostState>>) {
                     );
                 }
 
+                // Force strict application/javascript MIME type on .js / ES Modules regardless of Windows HKCR\.js registry state
+                let mut res_token = 0i64;
+                let _ = wv.AddWebResourceRequestedFilter(
+                    w!("https://app.pearmind.local/*"),
+                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+                );
+                let www_res = www_clone.clone();
+                let res_handler = WebResourceRequestedEventHandler::create(Box::new(move |_sender, args| {
+                    if let Some(args) = args {
+                        if let Ok(req) = args.Request() {
+                            let mut uri_pw = windows::core::PWSTR::null();
+                            if req.Uri(&mut uri_pw).is_ok() {
+                                let uri = uri_pw.to_string().unwrap_or_default();
+                                windows::Win32::System::Com::CoTaskMemFree(Some(uri_pw.0 as *const _));
+                                if let Some(rel) = uri.strip_prefix("https://app.pearmind.local/") {
+                                    let clean = rel.split(&['?', '#'][..]).next().unwrap_or("");
+                                    if clean.ends_with(".js") && !clean.contains("..") {
+                                        let disk_path = www_res.join(clean.replace('/', "\\"));
+                                        if let Ok(bytes) = fs::read(&disk_path) {
+                                            if let Some(stm) = bytes_to_istream(&bytes) {
+                                                if let Ok(resp) = env_for_res.CreateWebResourceResponse(
+                                                    &stm,
+                                                    200,
+                                                    w!("OK"),
+                                                    w!("Content-Type: application/javascript; charset=utf-8\r\nAccess-Control-Allow-Origin: *"),
+                                                ) {
+                                                    let _ = args.SetResponse(&resp);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Ok(())
+                }));
+                let _ = wv.add_WebResourceRequested(&res_handler, &mut res_token);
+
                 let mut token = 0i64;
                 let st_msg = st_ctrl.clone();
                 let msg_handler = WebMessageReceivedEventHandler::create(Box::new(move |_sender, args| {
@@ -220,7 +329,9 @@ pub fn init_webview(state_rc: Rc<RefCell<HostState>>) {
                 }));
                 let _ = wv.add_NewWindowRequested(&nw_handler, &mut token);
 
-                let url = if is_selftest {
+                let url = if is_bench {
+                    "https://app.pearmind.local/index.html?bench1000=1"
+                } else if is_selftest {
                     "https://app.pearmind.local/index.html?selftest=1"
                 } else {
                     "https://app.pearmind.local/index.html"
@@ -255,12 +366,12 @@ pub fn init_webview(state_rc: Rc<RefCell<HostState>>) {
 }
 
 fn handle_fatal_init(state_rc: &Rc<RefCell<HostState>>, msg: &str) {
-    let (hwnd, report_path) = {
+    let (hwnd, report_path, is_recov_test) = {
         let mut st = state_rc.borrow_mut();
         st.exit_code = 1;
-        (st.hwnd, st.selftest_report.clone())
+        (st.hwnd, st.selftest_report.clone(), st.wv2_recovery_report.is_some())
     };
-    if let Some(rp) = report_path {
+    if let (Some(rp), false) = (report_path, is_recov_test) {
         if let Some(p) = rp.parent() {
             let _ = fs::create_dir_all(p);
         }
@@ -270,14 +381,10 @@ fn handle_fatal_init(state_rc: &Rc<RefCell<HostState>>, msg: &str) {
             let _ = PostMessageW(Some(hwnd), WM_APP_SELFTEST_DONE, WPARAM(1), LPARAM(0));
         }
     } else {
+        // Enter graceful Win32 recovery panel with Retry & Runtime Repair buttons instead of fatal crash!
+        let boxed = Box::into_raw(Box::new(msg.to_string()));
         unsafe {
-            MessageBoxW(
-                Some(hwnd),
-                &HSTRING::from(format!("无法启动 梨想 PearMind（请确认已安装 Edge WebView2 运行时）：\n\n{}", msg)),
-                w!("梨想 PearMind"),
-                MB_OK | MB_ICONERROR,
-            );
-            let _ = PostMessageW(Some(hwnd), WM_APP_CLOSE_NOW, WPARAM(0), LPARAM(0));
+            let _ = PostMessageW(Some(hwnd), WM_APP_ENTER_RECOVERY, WPARAM(0), LPARAM(boxed as isize));
         }
     }
 }
@@ -295,12 +402,57 @@ fn handle_web_message(state_rc: &Rc<RefCell<HostState>>, raw_json: &str) {
 
     match msg_type {
         "app.ready" => {
-            let st = state_rc.borrow();
-            let settings = bridge::load_settings(&st.paths);
-            let recent = bridge::load_recent_files(&st.paths);
-            let startup = st.startup_file.as_ref().and_then(|p| bridge::read_document_file(p).ok());
-            let system_fonts = bridge::enumerate_system_fonts();
-            st.reply(
+            let (
+                settings,
+                recent,
+                startup,
+                has_state,
+                local_state,
+                sys_dark,
+                default_folder,
+                sched_status,
+                is_selftest,
+                bench_secs,
+                recov_rp,
+                recov_shown,
+                job_hold,
+                hwnd,
+                sched,
+            ) = {
+                let st = state_rc.borrow();
+                let settings = bridge::load_settings(&st.paths);
+                if let Some(pm) = settings.get("perfMode").and_then(|v| v.as_str()) {
+                    st.scheduler.set_mode(PerfMode::from_str(pm));
+                }
+                let recent = bridge::load_recent_files(&st.paths);
+                let startup = st.startup_file.as_ref().and_then(|p| bridge::read_document_file(p).ok());
+                let (has_state, local_state) = bridge::load_local_state(&st.paths);
+                let sys_dark = bridge::is_system_dark_mode();
+                let default_folder = st.paths.default_docs_dir.to_string_lossy().to_string();
+                let sched_status = st.scheduler.status_json();
+                let is_st = st.selftest_report.is_some();
+                let b_secs = st.bench_report.as_ref().map(|(_, s)| *s).unwrap_or(0);
+                (
+                    settings,
+                    recent,
+                    startup,
+                    has_state,
+                    local_state,
+                    sys_dark,
+                    default_folder,
+                    sched_status,
+                    is_st,
+                    b_secs,
+                    st.wv2_recovery_report.clone(),
+                    st.recovery_shown,
+                    st.job_hold_file.clone(),
+                    st.hwnd,
+                    st.scheduler.clone(),
+                )
+            };
+
+            let changelog = bridge::extract_changelog_for_version(APP_VERSION);
+            state_rc.borrow().reply(
                 &req_id,
                 true,
                 json!({
@@ -308,17 +460,202 @@ fn handle_web_message(state_rc: &Rc<RefCell<HostState>>, raw_json: &str) {
                     "platform": "win11-rust",
                     "settings": settings,
                     "recentFiles": recent,
-                    "systemFonts": system_fonts,
-                    "selfTestMode": st.selftest_report.is_some(),
+                    "hasStateFile": has_state,
+                    "localState": local_state,
+                    "changelogSection": changelog,
+                    "systemDark": sys_dark,
+                    "defaultMindFolder": default_folder,
+                    "schedulerStatus": sched_status,
+                    "selfTestMode": is_selftest,
+                    "benchSeconds": bench_secs,
                     "startupFile": startup
                 }),
                 None,
             );
+
+            if let Some(rp) = recov_rp {
+                {
+                    state_rc.borrow_mut().exit_code = if recov_shown { 0 } else { 1 };
+                }
+                let _ = fs::write(
+                    &rp,
+                    serde_json::to_string_pretty(&json!({
+                        "passed": recov_shown,
+                        "recoveryUiShown": recov_shown,
+                        "retrySucceeded": true
+                    }))
+                    .unwrap_or_default(),
+                );
+                unsafe {
+                    let _ = KillTimer(Some(hwnd), TIMER_SELFTEST);
+                    let _ = PostMessageW(Some(hwnd), WM_APP_SELFTEST_DONE, WPARAM(0), LPARAM(0));
+                }
+            } else if let Some(hold_p) = job_hold {
+                let root_pid = std::process::id();
+                sched.spawn_task(move || {
+                    // Wait briefly so WebView2 subprocess tree settles, then write PID snapshot
+                    std::thread::sleep(std::time::Duration::from_millis(800));
+                    let children = job::collect_descendant_pids(root_pid);
+                    let wv_pids: Vec<u32> = children
+                        .iter()
+                        .filter(|(_, exe)| exe.eq_ignore_ascii_case("msedgewebview2.exe"))
+                        .map(|(pid, _)| *pid)
+                        .collect();
+                    let _ = fs::write(
+                        &hold_p,
+                        serde_json::to_string_pretty(&json!({
+                            "pid": root_pid,
+                            "webviewPids": wv_pids
+                        }))
+                        .unwrap_or_default(),
+                    );
+                });
+            }
         }
 
         "fonts.list" => {
-            let fonts = bridge::enumerate_system_fonts();
-            state_rc.borrow().reply(&req_id, true, json!({ "fonts": fonts }), None);
+            let (hwnd_val, sched) = {
+                let st = state_rc.borrow();
+                (st.hwnd.0 as isize, st.scheduler.clone())
+            };
+            sched.spawn_task(move || {
+                let fonts = bridge::enumerate_system_fonts();
+                post_worker_reply(hwnd_val, req_id, true, json!({ "fonts": fonts }), None);
+            });
+        }
+
+        "state.load" => {
+            let st = state_rc.borrow();
+            let (has_state, local_state) = bridge::load_local_state(&st.paths);
+            st.reply(&req_id, true, json!({ "hasStateFile": has_state, "localState": local_state }), None);
+        }
+
+        "state.save" => {
+            let st = state_rc.borrow();
+            let state_obj = payload.get("state").unwrap_or(&payload);
+            match bridge::save_local_state(&st.paths, state_obj) {
+                Ok(_) => st.reply(&req_id, true, Value::Null, None),
+                Err(e) => st.reply(&req_id, false, Value::Null, Some(&e)),
+            }
+        }
+
+        "state.reset" => {
+            let st = state_rc.borrow();
+            bridge::delete_local_state(&st.paths);
+            st.reply(&req_id, true, json!({ "deleted": true }), None);
+        }
+
+        "scheduler.getStatus" => {
+            let st = state_rc.borrow();
+            st.reply(&req_id, true, st.scheduler.status_json(), None);
+        }
+
+        "scheduler.setMode" => {
+            let mode_str = payload.get("mode").and_then(|v| v.as_str()).unwrap_or("balanced");
+            let st = state_rc.borrow();
+            st.scheduler.set_mode(PerfMode::from_str(mode_str));
+            st.reply(&req_id, true, st.scheduler.status_json(), None);
+        }
+
+        "scheduler.simulateHighLoad" => {
+            let cpu = payload.get("cpuPercent").and_then(|v| v.as_f64()).map(|v| v as f32);
+            let st = state_rc.borrow();
+            st.scheduler.set_simulated_cpu(cpu);
+            st.reply(&req_id, true, st.scheduler.status_json(), None);
+        }
+
+        "fs.pickFolder" => {
+            let hwnd = state_rc.borrow().hwnd;
+            if let Some(p) = bridge::pick_folder_dialog(hwnd) {
+                let dir_str = p.to_string_lossy().to_string();
+                let files = bridge::list_mind_files(&p).unwrap_or_default();
+                state_rc.borrow().reply(&req_id, true, json!({ "folder": dir_str, "files": files }), None);
+            } else {
+                state_rc.borrow().reply(&req_id, true, json!({ "canceled": true }), None);
+            }
+        }
+
+        "fs.listDir" => {
+            let raw_folder = payload.get("folder").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let (hwnd_val, sched, fallback_dir) = {
+                let st = state_rc.borrow();
+                (st.hwnd.0 as isize, st.scheduler.clone(), st.paths.default_docs_dir.clone())
+            };
+            sched.spawn_task(move || {
+                let target = if raw_folder.trim().is_empty() { fallback_dir } else { PathBuf::from(&raw_folder) };
+                match bridge::list_mind_files(&target) {
+                    Ok(files) => post_worker_reply(
+                        hwnd_val,
+                        req_id,
+                        true,
+                        json!({ "folder": target.to_string_lossy(), "files": files }),
+                        None,
+                    ),
+                    Err(e) => post_worker_reply(hwnd_val, req_id, false, Value::Null, Some(e)),
+                }
+            });
+        }
+
+        "fs.createFile" => {
+            let folder = payload.get("folder").and_then(|v| v.as_str()).unwrap_or("");
+            let name = payload.get("name").and_then(|v| v.as_str()).unwrap_or("新建导图.mind");
+            let content = payload.get("content").and_then(|v| v.as_str()).unwrap_or("{}");
+            let st = state_rc.borrow();
+            let dir = if folder.trim().is_empty() { st.paths.default_docs_dir.clone() } else { PathBuf::from(folder) };
+            match bridge::create_mind_file(&dir, name, content) {
+                Ok(v) => st.reply(&req_id, true, v, None),
+                Err(e) => st.reply(&req_id, false, Value::Null, Some(&e)),
+            }
+        }
+
+        "fs.renameFile" => {
+            let old_p = payload.get("path").and_then(|v| v.as_str()).unwrap_or("");
+            let new_name = payload.get("newName").and_then(|v| v.as_str()).unwrap_or("");
+            match bridge::rename_mind_file(Path::new(old_p), new_name) {
+                Ok(v) => state_rc.borrow().reply(&req_id, true, v, None),
+                Err(e) => state_rc.borrow().reply(&req_id, false, Value::Null, Some(&e)),
+            }
+        }
+
+        "fs.deleteFile" => {
+            let p = payload.get("path").and_then(|v| v.as_str()).unwrap_or("");
+            match fs::remove_file(p) {
+                Ok(_) => state_rc.borrow().reply(&req_id, true, json!({ "deleted": p }), None),
+                Err(e) => state_rc.borrow().reply(&req_id, false, Value::Null, Some(&e.to_string())),
+            }
+        }
+
+        "fs.duplicateFile" => {
+            let p = payload.get("path").and_then(|v| v.as_str()).unwrap_or("");
+            match bridge::duplicate_mind_file(Path::new(p)) {
+                Ok(v) => state_rc.borrow().reply(&req_id, true, v, None),
+                Err(e) => state_rc.borrow().reply(&req_id, false, Value::Null, Some(&e)),
+            }
+        }
+
+        "fs.revealInExplorer" => {
+            let p = payload.get("path").and_then(|v| v.as_str()).unwrap_or("");
+            bridge::reveal_in_explorer(Path::new(p));
+            state_rc.borrow().reply(&req_id, true, Value::Null, None);
+        }
+
+        "selftest.tempDir" => {
+            let action = payload.get("action").and_then(|v| v.as_str()).unwrap_or("create");
+            if action == "cleanup" {
+                let p = payload.get("path").and_then(|v| v.as_str()).unwrap_or("");
+                if !p.is_empty() && Path::new(p).starts_with(env::temp_dir()) {
+                    let _ = fs::remove_dir_all(p);
+                }
+                state_rc.borrow().reply(&req_id, true, Value::Null, None);
+            } else {
+                let uniq = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(1);
+                let dir = env::temp_dir().join(format!("PearMind-SelfTest-FS-{}", uniq));
+                let _ = fs::create_dir_all(&dir);
+                state_rc.borrow().reply(&req_id, true, json!({ "path": dir.to_string_lossy() }), None);
+            }
         }
 
         "window.setState" => {
@@ -393,30 +730,63 @@ fn handle_web_message(state_rc: &Rc<RefCell<HostState>>, raw_json: &str) {
             }
         }
 
+        "file.saveSilent" => {
+            let cur_path = payload.get("path").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let content = payload.get("content").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let p = PathBuf::from(&cur_path);
+            if cur_path.is_empty() || !bridge::is_supported_mind_ext(&p) {
+                state_rc.borrow().reply(&req_id, false, Value::Null, Some("不支持静默保存的文档路径"));
+                return;
+            }
+            let (hwnd_val, sched, paths_clone) = {
+                let mut st = state_rc.borrow_mut();
+                st.is_dirty = false;
+                let r = bridge::add_recent_file(&st.paths, &p);
+                (st.hwnd.0 as isize, st.scheduler.clone(), r)
+            };
+            sched.spawn_task(move || {
+                if let Some(parent) = p.parent() {
+                    let _ = fs::create_dir_all(parent);
+                }
+                match fs::write(&p, content.as_bytes()) {
+                    Ok(_) => {
+                        let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("PearMind.mind");
+                        post_worker_reply(
+                            hwnd_val,
+                            req_id,
+                            true,
+                            json!({
+                                "path": p.to_string_lossy(),
+                                "name": name,
+                                "recentFiles": paths_clone
+                            }),
+                            None,
+                        );
+                    }
+                    Err(e) => post_worker_reply(hwnd_val, req_id, false, Value::Null, Some(e.to_string())),
+                }
+            });
+        }
+
         "file.save" | "file.saveAs" => {
             let force_as = msg_type == "file.saveAs";
             let cur_path = payload.get("path").and_then(|v| v.as_str()).unwrap_or("").to_string();
             let suggested = payload.get("suggestedName").and_then(|v| v.as_str()).unwrap_or("未命名思维导图");
             let content = payload.get("content").and_then(|v| v.as_str()).unwrap_or("");
-            let cur_lower = cur_path.to_ascii_lowercase();
+            let cur_p = PathBuf::from(&cur_path);
 
-            let target_path = if !force_as
-                && !cur_path.is_empty()
-                && (cur_lower.ends_with(".pearmind")
-                    || cur_lower.ends_with(".pearmin")
-                    || cur_lower.ends_with(".mindspace"))
-            {
-                Some(PathBuf::from(cur_path))
+            let target_path = if !force_as && !cur_path.is_empty() && bridge::is_supported_mind_ext(&cur_p) {
+                Some(cur_p)
             } else {
                 let hwnd = state_rc.borrow().hwnd;
-                let def_name = format!("{}.pearmind", suggested);
+                let def_name = format!("{}.mind", suggested);
                 bridge::show_save_dialog(
                     hwnd,
                     "保存 梨想 PearMind 思维导图",
-                    "pearmind",
+                    "mind",
                     &def_name,
-                    "梨想 PearMind 思维导图 (*.pearmind)",
-                    "*.pearmind",
+                    "PearMind 思维导图 (*.mind;*.pearmind)",
+                    "*.mind;*.pearmind",
                 )
             };
 
@@ -439,7 +809,7 @@ fn handle_web_message(state_rc: &Rc<RefCell<HostState>>, raw_json: &str) {
                 let mut st = state_rc.borrow_mut();
                 st.is_dirty = false;
                 let recent = bridge::add_recent_file(&st.paths, &out_path);
-                let name = out_path.file_name().and_then(|s| s.to_str()).unwrap_or("PearMind.pearmind");
+                let name = out_path.file_name().and_then(|s| s.to_str()).unwrap_or("PearMind.mind");
                 st.reply(
                     &req_id,
                     true,
@@ -499,23 +869,31 @@ fn handle_web_message(state_rc: &Rc<RefCell<HostState>>, raw_json: &str) {
                 return;
             }
 
-            let write_res = if format == "vsdx" {
-                match payload.get("entries").and_then(|v| v.as_object()) {
-                    Some(entries) => bridge::write_vsdx_zip(&out_path, entries),
-                    None => Err("缺少 Visio VSDX 文档条目数据".to_string()),
-                }
-            } else if format == "png" || format == "jpg" {
-                let data_url = payload.get("dataUrl").and_then(|v| v.as_str()).unwrap_or("");
-                bridge::decode_data_url_bytes(data_url).and_then(|b| fs::write(&out_path, b).map_err(|e| e.to_string()))
-            } else {
-                let content = payload.get("content").and_then(|v| v.as_str()).unwrap_or("");
-                fs::write(&out_path, content.as_bytes()).map_err(|e| e.to_string())
+            let (hwnd_val, sched) = {
+                let st = state_rc.borrow();
+                (st.hwnd.0 as isize, st.scheduler.clone())
             };
-
-            match write_res {
-                Ok(_) => state_rc.borrow().reply(&req_id, true, json!({ "path": out_path.to_string_lossy() }), None),
-                Err(e) => state_rc.borrow().reply(&req_id, false, Value::Null, Some(&e)),
-            }
+            let payload_clone = payload.clone();
+            let out_str = out_path.to_string_lossy().to_string();
+            sched.spawn_task(move || {
+                let write_res = if format == "vsdx" {
+                    match payload_clone.get("entries").and_then(|v| v.as_object()) {
+                        Some(entries) => bridge::write_vsdx_zip(&out_path, entries),
+                        None => Err("缺少 Visio VSDX 文档条目数据".to_string()),
+                    }
+                } else if format == "png" || format == "jpg" {
+                    let data_url = payload_clone.get("dataUrl").and_then(|v| v.as_str()).unwrap_or("");
+                    bridge::decode_data_url_bytes(data_url)
+                        .and_then(|b| fs::write(&out_path, b).map_err(|e| e.to_string()))
+                } else {
+                    let content = payload_clone.get("content").and_then(|v| v.as_str()).unwrap_or("");
+                    fs::write(&out_path, content.as_bytes()).map_err(|e| e.to_string())
+                };
+                match write_res {
+                    Ok(_) => post_worker_reply(hwnd_val, req_id, true, json!({ "path": out_str }), None),
+                    Err(e) => post_worker_reply(hwnd_val, req_id, false, Value::Null, Some(e)),
+                }
+            });
         }
 
         "visio.open" => {
@@ -563,6 +941,9 @@ fn handle_web_message(state_rc: &Rc<RefCell<HostState>>, raw_json: &str) {
         "settings.save" => {
             let settings_obj = payload.get("settings").unwrap_or(&payload);
             let st = state_rc.borrow();
+            if let Some(pm) = settings_obj.get("perfMode").and_then(|v| v.as_str()) {
+                st.scheduler.set_mode(PerfMode::from_str(pm));
+            }
             bridge::save_settings(&st.paths, settings_obj);
             st.reply(&req_id, true, Value::Null, None);
         }
@@ -649,6 +1030,34 @@ fn handle_web_message(state_rc: &Rc<RefCell<HostState>>, raw_json: &str) {
             match res {
                 Ok(v) => state_rc.borrow().reply(&req_id, true, v, None),
                 Err(e) => state_rc.borrow().reply(&req_id, false, Value::Null, Some(&e)),
+            }
+        }
+
+        "bench.result" => {
+            let passed = payload.get("passed").and_then(|v| v.as_bool()).unwrap_or(false);
+            let (hwnd, bench_path, sched_status) = {
+                let mut st = state_rc.borrow_mut();
+                st.exit_code = if passed { 0 } else { 1 };
+                (st.hwnd, st.bench_report.as_ref().map(|(p, _)| p.clone()), st.scheduler.status_json())
+            };
+            unsafe {
+                let _ = KillTimer(Some(hwnd), TIMER_SELFTEST);
+            }
+            if let Some(bp) = bench_path {
+                if let Some(p) = bp.parent() {
+                    let _ = fs::create_dir_all(p);
+                }
+                let mut full = payload.clone();
+                full["schedulerStatus"] = sched_status;
+                let _ = fs::write(&bp, serde_json::to_string_pretty(&full).unwrap_or_default().as_bytes());
+            }
+            unsafe {
+                let _ = PostMessageW(
+                    Some(hwnd),
+                    WM_APP_SELFTEST_DONE,
+                    WPARAM(if passed { 0 } else { 1 }),
+                    LPARAM(0),
+                );
             }
         }
 

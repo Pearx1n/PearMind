@@ -7,6 +7,10 @@ members = [
     "crates/mindspace-uninstaller",
 ]
 
+[workspace.package]
+version = "2.7.0"
+edition = "2021"
+
 [profile.release]
 opt-level = "z"
 lto = "thin"

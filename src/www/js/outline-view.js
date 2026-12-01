@@ -60,7 +60,8 @@
         const iconWrap = document.createElement("span");
         iconWrap.style.display = "inline-flex";
         iconWrap.style.alignItems = "center";
-        iconWrap.innerHTML = MS.NodeIcons.toHtmlSvg(n.leadIcon.id, 14, n.leadIcon.color || item.color);
+        const rawSvg = MS.NodeIcons.toHtmlSvg(n.leadIcon.id, 14, n.leadIcon.color || item.color);
+        iconWrap.innerHTML = MS.Sanitize ? MS.Sanitize.sanitizeSvg(rawSvg) : rawSvg;
         row.appendChild(iconWrap);
       }
 
