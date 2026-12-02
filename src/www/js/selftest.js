@@ -415,7 +415,10 @@ export async function run() {
 
       // 11d. Responsive categorized toolbar collapse & expand
       const tb = document.getElementById("main-toolbar");
+      const prevTbW = tb.style.width;
+      const prevTbMaxW = tb.style.maxWidth;
       tb.style.width = "500px";
+      tb.style.maxWidth = "none";
       MS.App.updateToolbarResponsiveLayout();
       const collapsedCount = document.querySelectorAll("#main-toolbar .tb-collapsible.is-collapsed").length;
       const insertToggle = document.querySelector('[data-cat-toggle="insert"]');
@@ -423,9 +426,13 @@ export async function run() {
       const insertGrp = document.querySelector('.tb-group[data-cat="insert"]');
       const menuOpened = !!(insertGrp && insertGrp.classList.contains("menu-open"));
       if (insertToggle) insertToggle.click();
-      tb.style.width = "";
+      tb.style.width = "1600px";
+      tb.style.maxWidth = "none";
       MS.App.updateToolbarResponsiveLayout();
       const expandedCollapsedCount = document.querySelectorAll("#main-toolbar .tb-collapsible.is-collapsed").length;
+      tb.style.width = prevTbW;
+      tb.style.maxWidth = prevTbMaxW;
+      MS.App.updateToolbarResponsiveLayout();
       assert("responsive_toolbar_collapses_by_category",
         collapsedCount >= 2 && menuOpened && expandedCollapsedCount < collapsedCount,
         "narrowCollapsed=" + collapsedCount + ", menuOpened=" + menuOpened + ", wideCollapsed=" + expandedCollapsedCount);
