@@ -12,10 +12,12 @@ use windows::core::{w, BOOL, Interface, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::DwmSetWindowAttribute;
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, CreateFontW, CreateSolidBrush, EndPaint, FillRect, InvalidateRect, SetBkColor,
-    SetBkMode, SetTextColor, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET,
-    DEFAULT_PITCH, FF_SWISS, FW_BOLD, FW_NORMAL, HBRUSH, HDC, HFONT, OPAQUE, OUT_DEFAULT_PRECIS,
-    PAINTSTRUCT, TRANSPARENT,
+    BeginPaint, BitBlt, CreateCompatibleDC, CreateDIBSection, CreateFontW, CreatePen,
+    CreateSolidBrush, DeleteDC, DeleteObject, EndPaint, FillRect, InvalidateRect, RoundRect,
+    SelectObject, SetBkColor, SetBkMode, SetTextColor, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
+    CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, DIB_RGB_COLORS,
+    DT_CENTER, DT_SINGLELINE, DT_VCENTER, FF_SWISS, FW_BOLD, FW_NORMAL, HBRUSH, HDC, HFONT,
+    OPAQUE, OUT_DEFAULT_PRECIS, PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT,
 };
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IPersistFile,
@@ -29,7 +31,8 @@ use windows::Win32::System::Registry::{
 };
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 use windows::Win32::UI::Controls::{
-    InitCommonControlsEx, ICC_PROGRESS_CLASS, ICC_STANDARD_CLASSES, INITCOMMONCONTROLSEX, PBM_SETPOS,
+    InitCommonControlsEx, DRAWITEMSTRUCT, ICC_PROGRESS_CLASS, ICC_STANDARD_CLASSES,
+    INITCOMMONCONTROLSEX, ODS_DISABLED, ODS_SELECTED, PBM_SETPOS,
 };
 use windows::Win32::UI::HiDpi::{
     GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
@@ -47,16 +50,18 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetMessageW, GetSystemMetrics, GetWindowLongPtrW, GetWindowLongW, GetWindowTextLengthW,
     GetWindowTextW, LoadCursorW, LoadIconW, MessageBoxW, PostMessageW, PostQuitMessage,
     RegisterClassExW, SendMessageW, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
-    TranslateMessage, BM_GETCHECK, BM_SETCHECK, BS_AUTOCHECKBOX, BS_AUTORADIOBUTTON,
-    BS_DEFPUSHBUTTON, BS_PUSHBUTTON, CS_HREDRAW, CS_VREDRAW, ES_AUTOHSCROLL, GWLP_USERDATA,
-    GWL_STYLE, IDC_ARROW, IDYES, MB_ICONERROR, MB_ICONQUESTION, MB_ICONWARNING, MB_OK, MB_YESNO,
-    MSG, SM_CXSCREEN, SM_CYSCREEN, SWP_NOMOVE, SWP_NOZORDER, SW_HIDE, SW_SHOWNORMAL, WM_APP,
-    WM_COMMAND, WM_CTLCOLORSTATIC, WM_DESTROY, WM_PAINT, WM_SETFONT, WNDCLASSEXW, WS_BORDER,
-    WS_CAPTION, WS_CHILD, WS_GROUP, WS_MINIMIZEBOX, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
+    TranslateMessage, BM_GETCHECK, BM_SETCHECK, BS_AUTOCHECKBOX, BS_AUTORADIOBUTTON, BS_OWNERDRAW,
+    CS_HREDRAW, CS_VREDRAW, ES_AUTOHSCROLL, GWLP_USERDATA, GWL_STYLE, IDC_ARROW, IDYES,
+    MB_ICONERROR, MB_ICONQUESTION, MB_ICONWARNING, MB_OK, MB_YESNO, MSG, SM_CXSCREEN, SM_CYSCREEN,
+    SWP_NOMOVE, SWP_NOZORDER, SW_HIDE, SW_SHOWNORMAL, WM_APP, WM_COMMAND, WM_CTLCOLOREDIT,
+    WM_CTLCOLORSTATIC, WM_DESTROY, WM_DRAWITEM, WM_PAINT, WM_SETFONT, WM_SETTINGCHANGE,
+    WNDCLASSEXW, WS_BORDER, WS_CAPTION, WS_CHILD, WS_GROUP, WS_MINIMIZEBOX, WS_SYSMENU,
+    WS_TABSTOP, WS_VISIBLE,
 };
 
 const APP_VERSION: &str = env!("MINDSPACE_VERSION");
 const PAYLOAD_ZIP: &[u8] = include_bytes!("../../../build/payload.zip");
+const LOGO_RGBA_256: &[u8] = include_bytes!("../../../build/installer-logo-256.rgba");
 const REAL_UNINSTALL_ROOT: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
 const RUN_REG_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
@@ -109,13 +114,113 @@ struct TaskOutcome {
     message: String,
 }
 
+const fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
+    COLORREF(((b as u32) << 16) | ((g as u32) << 8) | (r as u32))
+}
+
+struct ThemePalette {
+    canvas_bg: COLORREF,
+    card_bg: COLORREF,
+    card_border: COLORREF,
+    edit_bg: COLORREF,
+    text_primary: COLORREF,
+    text_emerald: COLORREF,
+    btn_primary: COLORREF,
+    btn_primary_pressed: COLORREF,
+    btn_primary_disabled: COLORREF,
+    btn_sec: COLORREF,
+    btn_sec_pressed: COLORREF,
+    btn_sec_border: COLORREF,
+    track_bg: COLORREF,
+    caption_bg: COLORREF,
+}
+
+fn palette_for(dark: bool) -> ThemePalette {
+    if dark {
+        ThemePalette {
+            canvas_bg: rgb(14, 26, 20),
+            card_bg: rgb(21, 38, 29),
+            card_border: rgb(42, 74, 56),
+            edit_bg: rgb(12, 22, 17),
+            text_primary: rgb(236, 253, 245),
+            text_emerald: rgb(74, 222, 128),
+            btn_primary: rgb(22, 163, 74),
+            btn_primary_pressed: rgb(21, 128, 61),
+            btn_primary_disabled: rgb(51, 65, 85),
+            btn_sec: rgb(28, 53, 39),
+            btn_sec_pressed: rgb(37, 68, 51),
+            btn_sec_border: rgb(53, 94, 71),
+            track_bg: rgb(30, 56, 42),
+            caption_bg: rgb(15, 61, 36),
+        }
+    } else {
+        ThemePalette {
+            canvas_bg: rgb(255, 255, 255),
+            card_bg: rgb(255, 255, 255),
+            card_border: rgb(216, 235, 220),
+            edit_bg: rgb(255, 255, 255),
+            text_primary: rgb(15, 45, 29),
+            text_emerald: rgb(21, 128, 61),
+            btn_primary: rgb(22, 163, 74),
+            btn_primary_pressed: rgb(21, 128, 61),
+            btn_primary_disabled: rgb(148, 163, 184),
+            btn_sec: rgb(242, 249, 244),
+            btn_sec_pressed: rgb(220, 252, 231),
+            btn_sec_border: rgb(199, 223, 201),
+            track_bg: rgb(230, 244, 233),
+            caption_bg: rgb(21, 128, 61),
+        }
+    }
+}
+
+unsafe fn is_system_dark_mode() -> bool {
+    let mut hkey = HKEY::default();
+    let subkey = w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+    if RegOpenKeyExW(HKEY_CURRENT_USER, subkey, Some(0), KEY_READ, &mut hkey).is_ok() {
+        let mut val: u32 = 1;
+        let mut size = std::mem::size_of::<u32>() as u32;
+        let ok = RegQueryValueExW(
+            hkey,
+            w!("AppsUseLightTheme"),
+            None,
+            None,
+            Some(&mut val as *mut u32 as *mut u8),
+            Some(&mut size),
+        )
+        .is_ok();
+        let _ = RegCloseKey(hkey);
+        if ok {
+            return val == 0;
+        }
+    }
+    false
+}
+
+unsafe fn apply_installer_dwm_chrome(hwnd: HWND, dark: bool) {
+    use windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE;
+    let pal = palette_for(dark);
+    let round: i32 = 2;
+    let _ = DwmSetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE(33), &round as *const _ as *const _, 4);
+    let dark_val: i32 = if dark { 1 } else { 0 };
+    let _ = DwmSetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE(20), &dark_val as *const _ as *const _, 4);
+    let cap_val = pal.caption_bg.0;
+    let _ = DwmSetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE(35), &cap_val as *const _ as *const _, 4);
+    let txt_val = rgb(255, 255, 255).0;
+    let _ = DwmSetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE(36), &txt_val as *const _ as *const _, 4);
+}
+
 struct AppState {
     hwnd: HWND,
     scale: f32,
-    #[allow(dead_code)]
     font_normal: HFONT,
+    font_bold: HFONT,
     font_title: HFONT,
+    font_sub: HFONT,
+    dark_mode: bool,
     bg_brush: HBRUSH,
+    card_brush: HBRUSH,
+    edit_brush: HBRUSH,
+    progress_pct: i32,
     detected: Option<InstalledApp>,
     mode: ActionMode,
     advanced_open: bool,
@@ -674,9 +779,9 @@ fn run_action_sync<F: FnMut(i32)>(
     on_progress(100);
 
     let msg = match mode {
-        ActionMode::Upgrade => format!("升级完成！已更新至 梨想 PearMind v{}", APP_VERSION),
+        ActionMode::Upgrade => format!("升级完成！已更新至 PearMind v{}", APP_VERSION),
         ActionMode::Repair => "修复完成！全部组件已恢复正常。".to_string(),
-        _ => "安装完成！点击「开始使用」立即开启 梨想 PearMind。".to_string(),
+        _ => "安装完成！点击「开始使用」立即开启 PearMind。".to_string(),
     };
     Ok(TaskOutcome {
         mode,
@@ -750,20 +855,20 @@ unsafe fn sync_layout_and_mode(st: &mut AppState) {
     let adv = st.advanced_open && !st.installing && st.installed_exe.is_none();
     let has_det = st.detected.is_some();
 
-    let win_w = st.s(540);
-    let win_h = st.s(if adv { 468 } else { 256 });
+    let win_w = st.s(560);
+    let win_h = st.s(if adv { if has_det { 596 } else { 526 } } else { 420 });
     let _ = SetWindowPos(st.hwnd, None, 0, 0, win_w, win_h, SWP_NOMOVE | SWP_NOZORDER);
 
     let show_opt = if adv { SW_SHOWNORMAL } else { SW_HIDE };
     let show_rad = if adv && has_det { SW_SHOWNORMAL } else { SW_HIDE };
     let show_main_inputs = if st.installing || st.installed_exe.is_some() { SW_HIDE } else { SW_SHOWNORMAL };
-    let show_prog = if st.installing { SW_SHOWNORMAL } else { SW_HIDE };
 
     let _ = ShowWindow(st.desc_lbl, SW_SHOWNORMAL);
     let _ = ShowWindow(st.path_edit, show_main_inputs);
     let _ = ShowWindow(st.adv_btn, show_main_inputs);
     let _ = ShowWindow(st.install_btn, SW_SHOWNORMAL);
-    let _ = ShowWindow(st.progress, show_prog);
+    // Custom rounded progress track is painted in WM_PAINT; keep child HWND hidden.
+    let _ = ShowWindow(st.progress, SW_HIDE);
 
     for ctrl in [
         st.browse_btn,
@@ -780,11 +885,14 @@ unsafe fn sync_layout_and_mode(st: &mut AppState) {
         let _ = EnableWindow(rad, has_det);
     }
 
-    let path_w = st.s(if adv { 392 } else { 492 });
-    let btn_y = st.s(if adv { 378 } else { 166 });
-    let _ = SetWindowPos(st.path_edit, None, st.s(24), st.s(124), path_w, st.s(28), SWP_NOZORDER);
-    let _ = SetWindowPos(st.adv_btn, None, st.s(24), btn_y, st.s(118), st.s(36), SWP_NOZORDER);
-    let _ = SetWindowPos(st.install_btn, None, st.s(374), btn_y, st.s(142), st.s(36), SWP_NOZORDER);
+    let path_w = st.s(if adv { 366 } else { 460 });
+    let btn_y = st.s(if adv { if has_det { 504 } else { 436 } } else { 296 });
+    let _ = SetWindowPos(st.desc_lbl, None, st.s(42), st.s(204), st.s(460), st.s(28), SWP_NOZORDER);
+    let _ = SetWindowPos(st.path_edit, None, st.s(42), st.s(242), path_w, st.s(34), SWP_NOZORDER);
+    let _ = SetWindowPos(st.browse_btn, None, st.s(416), st.s(241), st.s(86), st.s(36), SWP_NOZORDER);
+    let _ = SetWindowPos(st.actual_lbl, None, st.s(42), st.s(282), st.s(460), st.s(22), SWP_NOZORDER);
+    let _ = SetWindowPos(st.adv_btn, None, st.s(42), btn_y, st.s(136), st.s(42), SWP_NOZORDER);
+    let _ = SetWindowPos(st.install_btn, None, st.s(336), btn_y, st.s(166), st.s(42), SWP_NOZORDER);
 
     set_hwnd_text(st.adv_btn, if adv { "收起设置 ▴" } else { "高级设置 ▾" });
 
@@ -835,16 +943,19 @@ unsafe fn sync_layout_and_mode(st: &mut AppState) {
         set_hwnd_text(st.install_btn, btn_lbl);
         update_actual_dir_label(st);
     }
+    let _ = InvalidateRect(Some(st.adv_btn), None, false);
+    let _ = InvalidateRect(Some(st.install_btn), None, false);
+    let _ = InvalidateRect(Some(st.browse_btn), None, false);
     let _ = InvalidateRect(Some(st.hwnd), None, true);
 }
 
-unsafe fn make_font(height: i32, bold: bool) -> HFONT {
+unsafe fn make_font(em_px: i32, weight: i32, face: PCWSTR) -> HFONT {
     CreateFontW(
-        height,
+        -em_px.abs(),
         0,
         0,
         0,
-        if bold { FW_BOLD.0 as i32 } else { FW_NORMAL.0 as i32 },
+        weight,
         0,
         0,
         0,
@@ -853,8 +964,157 @@ unsafe fn make_font(height: i32, bold: bool) -> HFONT {
         CLIP_DEFAULT_PRECIS,
         CLEARTYPE_QUALITY,
         (DEFAULT_PITCH.0 | FF_SWISS.0) as u32,
-        w!("Segoe UI"),
+        face,
     )
+}
+
+fn gradient_rgb_at(y: i32, scale: f32, dark: bool) -> (f32, f32, f32) {
+    let stops: [(f32, (f32, f32, f32)); 5] = if dark {
+        [
+            (0.0, (15.0, 61.0, 36.0)),
+            (64.0 * scale, (22.0, 101.0, 52.0)),
+            (130.0 * scale, (20.0, 54.0, 36.0)),
+            (196.0 * scale, (14.0, 26.0, 20.0)),
+            (9999.0, (14.0, 26.0, 20.0)),
+        ]
+    } else {
+        [
+            (0.0, (21.0, 128.0, 61.0)),
+            (58.0 * scale, (34.0, 197.0, 94.0)),
+            (116.0 * scale, (167.0, 243.0, 208.0)),
+            (172.0 * scale, (236.0, 253.0, 245.0)),
+            (218.0 * scale, (255.0, 255.0, 255.0)),
+        ]
+    };
+    let yf = y as f32;
+    if yf <= stops[0].0 {
+        return stops[0].1;
+    }
+    for i in 0..(stops.len() - 1) {
+        let (y0, c0) = stops[i];
+        let (y1, c1) = stops[i + 1];
+        if yf <= y1 {
+            let t = ((yf - y0) / (y1 - y0).max(1.0)).clamp(0.0, 1.0);
+            let s = t * t * (3.0 - 2.0 * t);
+            return (
+                c0.0 + (c1.0 - c0.0) * s,
+                c0.1 + (c1.1 - c0.1) * s,
+                c0.2 + (c1.2 - c0.2) * s,
+            );
+        }
+    }
+    stops[stops.len() - 1].1
+}
+
+unsafe fn paint_hero_gradient_and_logo(hdc: HDC, w: i32, h: i32, st: &AppState) {
+    if w <= 0 || h <= 0 {
+        return;
+    }
+    let bmi = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: w,
+            biHeight: -h,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut bits_ptr: *mut core::ffi::c_void = std::ptr::null_mut();
+    let Ok(hbmp) = CreateDIBSection(Some(hdc), &bmi, DIB_RGB_COLORS, &mut bits_ptr, None, 0) else {
+        FillRect(hdc, &RECT { left: 0, top: 0, right: w, bottom: h }, st.bg_brush);
+        return;
+    };
+    if bits_ptr.is_null() {
+        let _ = DeleteObject(hbmp.into());
+        return;
+    }
+
+    let pixels = std::slice::from_raw_parts_mut(bits_ptr as *mut u32, (w * h) as usize);
+    for y in 0..h {
+        let (rf, gf, bf) = gradient_rgb_at(y, st.scale, st.dark_mode);
+        let col = 0xFF00_0000
+            | ((rf.round().clamp(0.0, 255.0) as u32) << 16)
+            | ((gf.round().clamp(0.0, 255.0) as u32) << 8)
+            | (bf.round().clamp(0.0, 255.0) as u32);
+        let row_start = (y * w) as usize;
+        for x in 0..(w as usize) {
+            pixels[row_start + x] = col;
+        }
+    }
+
+    if LOGO_RGBA_256.len() == 256 * 256 * 4 {
+        let logo_sz = st.s(84).max(32);
+        let dst_x0 = (w - logo_sz) / 2;
+        let dst_y0 = st.s(20);
+        let inv_sz = 256.0 / (logo_sz as f32);
+        for ly in 0..logo_sz {
+            let py = dst_y0 + ly;
+            if py < 0 || py >= h {
+                continue;
+            }
+            let fy0 = (ly as f32) * inv_sz;
+            let fy1 = ((ly + 1) as f32) * inv_sz;
+            let sy0 = (fy0.floor() as i32).max(0);
+            let sy1 = ((fy1.ceil() as i32) - 1).min(255);
+            let (bg_r, bg_g, bg_b) = gradient_rgb_at(py, st.scale, st.dark_mode);
+            for lx in 0..logo_sz {
+                let px = dst_x0 + lx;
+                if px < 0 || px >= w {
+                    continue;
+                }
+                let fx0 = (lx as f32) * inv_sz;
+                let fx1 = ((lx + 1) as f32) * inv_sz;
+                let sx0 = (fx0.floor() as i32).max(0);
+                let sx1 = ((fx1.ceil() as i32) - 1).min(255);
+
+                let mut sum_r = 0.0f32;
+                let mut sum_g = 0.0f32;
+                let mut sum_b = 0.0f32;
+                let mut sum_a = 0.0f32;
+                let mut w_tot = 0.0f32;
+                for sy in sy0..=sy1 {
+                    let wy = (sy as f32 + 1.0).min(fy1) - (sy as f32).max(fy0);
+                    if wy <= 0.0 {
+                        continue;
+                    }
+                    for sx in sx0..=sx1 {
+                        let wx = (sx as f32 + 1.0).min(fx1) - (sx as f32).max(fx0);
+                        if wx <= 0.0 {
+                            continue;
+                        }
+                        let weight = wx * wy;
+                        let idx = ((sy as usize) * 256 + (sx as usize)) * 4;
+                        let sa = LOGO_RGBA_256[idx + 3] as f32 / 255.0;
+                        sum_r += (LOGO_RGBA_256[idx] as f32) * sa * weight;
+                        sum_g += (LOGO_RGBA_256[idx + 1] as f32) * sa * weight;
+                        sum_b += (LOGO_RGBA_256[idx + 2] as f32) * sa * weight;
+                        sum_a += sa * weight;
+                        w_tot += weight;
+                    }
+                }
+                if w_tot > 0.0 {
+                    let pa = (sum_a / w_tot).clamp(0.0, 1.0);
+                    let pr = sum_r / w_tot;
+                    let pg = sum_g / w_tot;
+                    let pb = sum_b / w_tot;
+                    let r = (pr + bg_r * (1.0 - pa)).round().clamp(0.0, 255.0) as u32;
+                    let g = (pg + bg_g * (1.0 - pa)).round().clamp(0.0, 255.0) as u32;
+                    let b = (pb + bg_b * (1.0 - pa)).round().clamp(0.0, 255.0) as u32;
+                    pixels[(py * w + px) as usize] = 0xFF00_0000 | (r << 16) | (g << 8) | b;
+                }
+            }
+        }
+    }
+
+    let mem_dc = CreateCompatibleDC(Some(hdc));
+    let old_bmp = SelectObject(mem_dc, hbmp.into());
+    let _ = BitBlt(hdc, 0, 0, w, h, Some(mem_dc), 0, 0, SRCCOPY);
+    SelectObject(mem_dc, old_bmp);
+    let _ = DeleteDC(mem_dc);
+    let _ = DeleteObject(hbmp.into());
 }
 
 unsafe fn set_ctrl_font(hwnd: HWND, font: HFONT) {
@@ -869,75 +1129,206 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             let hdc: HDC = BeginPaint(hwnd, &mut ps);
             if !ptr.is_null() {
                 let st = &*ptr;
+                let pal = palette_for(st.dark_mode);
                 let mut rc = RECT::default();
                 let _ = windows::Win32::UI::WindowsAndMessaging::GetClientRect(hwnd, &mut rc);
-                FillRect(hdc, &rc, st.bg_brush);
 
-                // Minimal fresh pear-emerald banner (single brand title + icon)
-                let banner_h = st.s(76);
-                let steps = rc.right.max(1);
-                for x in 0..steps {
-                    let t = x as f32 / steps as f32;
-                    let r = (22.0 + (13.0 - 22.0) * t) as u8;
-                    let g = (163.0 + (148.0 - 163.0) * t) as u8;
-                    let b = (74.0 + (136.0 - 74.0) * t) as u8;
-                    let col = COLORREF((b as u32) << 16 | (g as u32) << 8 | (r as u32));
-                    let br = CreateSolidBrush(col);
-                    let stripe = RECT { left: x, top: 0, right: x + 1, bottom: banner_h };
-                    FillRect(hdc, &stripe, br);
-                    let _ = windows::Win32::Graphics::Gdi::DeleteObject(br.into());
-                }
+                // Smooth Mint->White vertical gradient + Retina 256x256 downsampled logo
+                paint_hero_gradient_and_logo(hdc, rc.right, rc.bottom, st);
 
-                if let Ok(hmod) = GetModuleHandleW(None) {
-                    if let Ok(icon) = LoadIconW(Some(hmod.into()), PCWSTR(1 as *const u16)) {
-                        let _ = windows::Win32::UI::WindowsAndMessaging::DrawIconEx(
-                            hdc,
-                            st.s(22),
-                            st.s(16),
-                            icon,
-                            st.s(44),
-                            st.s(44),
-                            0,
-                            None,
-                            windows::Win32::UI::WindowsAndMessaging::DI_NORMAL,
-                        );
-                    }
-                }
-
+                // Centered English-only brand title + crisp version subtitle
                 SetBkMode(hdc, TRANSPARENT);
-                SetTextColor(hdc, COLORREF(0x00FF_FFFF));
-                let old_f = windows::Win32::Graphics::Gdi::SelectObject(hdc, st.font_title.into());
+                SetTextColor(hdc, pal.text_primary);
+                let old_f = SelectObject(hdc, st.font_title.into());
                 let mut t_rc = RECT {
-                    left: st.s(78),
-                    top: st.s(22),
+                    left: st.s(20),
+                    top: st.s(110),
                     right: rc.right - st.s(20),
-                    bottom: st.s(60),
+                    bottom: st.s(150),
                 };
-                let mut title_w: Vec<u16> = format!("梨想 PearMind  v{}", APP_VERSION).encode_utf16().collect();
+                let mut title_w: Vec<u16> = "PearMind".encode_utf16().collect();
                 windows::Win32::Graphics::Gdi::DrawTextW(
                     hdc,
                     &mut title_w,
                     &mut t_rc,
-                    windows::Win32::Graphics::Gdi::DT_LEFT,
+                    DT_CENTER | DT_VCENTER | DT_SINGLELINE,
                 );
-                windows::Win32::Graphics::Gdi::SelectObject(hdc, old_f);
+
+                SetTextColor(hdc, pal.text_emerald);
+                SelectObject(hdc, st.font_sub.into());
+                let mut v_rc = RECT {
+                    left: st.s(20),
+                    top: st.s(150),
+                    right: rc.right - st.s(20),
+                    bottom: st.s(174),
+                };
+                let mut ver_w: Vec<u16> = format!("v{}", APP_VERSION).encode_utf16().collect();
+                windows::Win32::Graphics::Gdi::DrawTextW(
+                    hdc,
+                    &mut ver_w,
+                    &mut v_rc,
+                    DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+                );
+                SelectObject(hdc, old_f);
+
+                // Porcelain rounded surface card inside white lower half
+                let card_pen = CreatePen(PS_SOLID, 1, pal.card_border);
+                let old_pen = SelectObject(hdc, card_pen.into());
+                let old_brush = SelectObject(hdc, st.card_brush.into());
+                let card_r = st.s(14);
+                let _ = RoundRect(
+                    hdc,
+                    st.s(26),
+                    st.s(186),
+                    (rc.right - st.s(26)).max(st.s(80)),
+                    (rc.bottom - st.s(16)).max(st.s(220)),
+                    card_r,
+                    card_r,
+                );
+                SelectObject(hdc, old_pen);
+                SelectObject(hdc, old_brush);
+                let _ = DeleteObject(card_pen.into());
+
+                // Custom Mint->Lime progress pill when installing or completed
+                if st.installing || st.installed_exe.is_some() {
+                    let tr_l = st.s(42);
+                    let tr_t = st.s(248);
+                    let tr_r = (rc.right - st.s(42)).max(tr_l + st.s(60));
+                    let tr_b = st.s(270);
+                    let tr_pen = CreatePen(PS_SOLID, 1, pal.card_border);
+                    let tr_br = CreateSolidBrush(pal.track_bg);
+                    let op = SelectObject(hdc, tr_pen.into());
+                    let ob = SelectObject(hdc, tr_br.into());
+                    let pill_r = st.s(11);
+                    let _ = RoundRect(hdc, tr_l, tr_t, tr_r, tr_b, pill_r, pill_r);
+                    SelectObject(hdc, op);
+                    SelectObject(hdc, ob);
+                    let _ = DeleteObject(tr_pen.into());
+                    let _ = DeleteObject(tr_br.into());
+
+                    let pct = st.progress_pct.clamp(0, 100);
+                    if pct > 0 {
+                        let span = ((tr_r - tr_l - st.s(2)) as f32 * (pct as f32 / 100.0)).round() as i32;
+                        let fill_r = (tr_l + span).max(tr_l + st.s(16)).min(tr_r - st.s(1));
+                        let fill_col = if pct >= 100 { rgb(22, 163, 74) } else { rgb(34, 197, 94) };
+                        let fp = CreatePen(PS_SOLID, 1, fill_col);
+                        let fb = CreateSolidBrush(fill_col);
+                        let op2 = SelectObject(hdc, fp.into());
+                        let ob2 = SelectObject(hdc, fb.into());
+                        let _ = RoundRect(hdc, tr_l + st.s(1), tr_t + st.s(1), fill_r, tr_b - st.s(1), st.s(10), st.s(10));
+                        SelectObject(hdc, op2);
+                        SelectObject(hdc, ob2);
+                        let _ = DeleteObject(fp.into());
+                        let _ = DeleteObject(fb.into());
+                    }
+                }
             }
             let _ = EndPaint(hwnd, &ps);
+            LRESULT(0)
+        }
+        WM_DRAWITEM => {
+            if !ptr.is_null() && lparam.0 != 0 {
+                let st = &*ptr;
+                let dis = &*(lparam.0 as *const DRAWITEMSTRUCT);
+                let id = dis.CtlID as isize;
+                let pal = palette_for(st.dark_mode);
+                let rc = dis.rcItem;
+                let pressed = (dis.itemState.0 & ODS_SELECTED.0) != 0;
+                let disabled = (dis.itemState.0 & ODS_DISABLED.0) != 0;
+
+                FillRect(dis.hDC, &rc, st.card_brush);
+
+                let is_primary = id == ID_INSTALL_BTN;
+                let fill_col = if is_primary {
+                    if disabled {
+                        pal.btn_primary_disabled
+                    } else if pressed {
+                        pal.btn_primary_pressed
+                    } else {
+                        pal.btn_primary
+                    }
+                } else if pressed {
+                    pal.btn_sec_pressed
+                } else {
+                    pal.btn_sec
+                };
+                let border_col = if is_primary { fill_col } else { pal.btn_sec_border };
+                let txt_col = if is_primary { rgb(255, 255, 255) } else { pal.text_primary };
+
+                let pen = CreatePen(PS_SOLID, 1, border_col);
+                let brush = CreateSolidBrush(fill_col);
+                let old_pen = SelectObject(dis.hDC, pen.into());
+                let old_brush = SelectObject(dis.hDC, brush.into());
+                let r = st.s(10);
+                let _ = RoundRect(dis.hDC, rc.left, rc.top, rc.right, rc.bottom, r, r);
+                SelectObject(dis.hDC, old_pen);
+                SelectObject(dis.hDC, old_brush);
+                let _ = DeleteObject(pen.into());
+                let _ = DeleteObject(brush.into());
+
+                let text = get_hwnd_text(dis.hwndItem);
+                let mut wide: Vec<u16> = text.encode_utf16().collect();
+                let font_h = if is_primary { st.font_bold } else { st.font_normal };
+                let old_f = SelectObject(dis.hDC, font_h.into());
+                SetBkMode(dis.hDC, TRANSPARENT);
+                SetTextColor(dis.hDC, txt_col);
+                let mut trc = rc;
+                windows::Win32::Graphics::Gdi::DrawTextW(
+                    dis.hDC,
+                    &mut wide,
+                    &mut trc,
+                    DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+                );
+                SelectObject(dis.hDC, old_f);
+                return LRESULT(1);
+            }
             LRESULT(0)
         }
         WM_CTLCOLORSTATIC => {
             if !ptr.is_null() {
                 let st = &*ptr;
+                let pal = palette_for(st.dark_mode);
                 let hdc = HDC(wparam.0 as *mut _);
                 SetBkMode(hdc, OPAQUE);
-                SetBkColor(hdc, COLORREF(0x00F6_FBF6));
+                SetBkColor(hdc, pal.card_bg);
                 let ctrl_hwnd = HWND(lparam.0 as *mut _);
                 if ctrl_hwnd == st.desc_lbl && st.detected.is_some() {
-                    SetTextColor(hdc, COLORREF(0x0015_803D));
+                    SetTextColor(hdc, pal.text_emerald);
                 } else {
-                    SetTextColor(hdc, COLORREF(0x0020_3016));
+                    SetTextColor(hdc, pal.text_primary);
                 }
-                return LRESULT(st.bg_brush.0 as isize);
+                return LRESULT(st.card_brush.0 as isize);
+            }
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+        WM_CTLCOLOREDIT => {
+            if !ptr.is_null() {
+                let st = &*ptr;
+                let pal = palette_for(st.dark_mode);
+                let hdc = HDC(wparam.0 as *mut _);
+                SetBkMode(hdc, OPAQUE);
+                SetBkColor(hdc, pal.edit_bg);
+                SetTextColor(hdc, pal.text_primary);
+                return LRESULT(st.edit_brush.0 as isize);
+            }
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+        WM_SETTINGCHANGE => {
+            if !ptr.is_null() {
+                let st = &mut *ptr;
+                let new_dark = is_system_dark_mode();
+                if new_dark != st.dark_mode {
+                    st.dark_mode = new_dark;
+                    let pal = palette_for(new_dark);
+                    let _ = DeleteObject(st.bg_brush.into());
+                    let _ = DeleteObject(st.card_brush.into());
+                    let _ = DeleteObject(st.edit_brush.into());
+                    st.bg_brush = CreateSolidBrush(pal.canvas_bg);
+                    st.card_brush = CreateSolidBrush(pal.card_bg);
+                    st.edit_brush = CreateSolidBrush(pal.edit_bg);
+                    apply_installer_dwm_chrome(hwnd, new_dark);
+                    let _ = InvalidateRect(Some(hwnd), None, true);
+                }
             }
             DefWindowProcW(hwnd, msg, wparam, lparam)
         }
@@ -1006,7 +1397,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
 
                     let raw_dir = get_hwnd_text(st.path_edit);
                     if (st.mode == ActionMode::FreshInstall || st.mode == ActionMode::Upgrade) && raw_dir.trim().is_empty() {
-                        MessageBoxW(Some(hwnd), w!("请选择有效的安装路径。"), w!("梨想 PearMind"), MB_OK | MB_ICONWARNING);
+                        MessageBoxW(Some(hwnd), w!("请选择有效的安装路径。"), w!("PearMind"), MB_OK | MB_ICONWARNING);
                         return LRESULT(0);
                     }
                     if st.mode == ActionMode::FreshInstall || st.mode == ActionMode::Upgrade {
@@ -1021,9 +1412,11 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                     // Switch to crisp 1-page in-place progress view
                     st.advanced_open = false;
                     st.installing = true;
+                    st.progress_pct = 5;
                     sync_layout_and_mode(st);
                     let _ = EnableWindow(st.install_btn, false);
                     set_hwnd_text(st.install_btn, "安装中...");
+                    let _ = InvalidateRect(Some(st.install_btn), None, false);
                     set_hwnd_text(
                         st.desc_lbl,
                         if st.mode == ActionMode::UninstallOld { "正在卸载旧版本..." } else { "正在解压核心组件..." },
@@ -1068,8 +1461,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
         }
         WM_APP_PROGRESS => {
             if !ptr.is_null() {
-                let st = &*ptr;
-                let pct = wparam.0 as i32;
+                let st = &mut *ptr;
+                let pct = (wparam.0 as i32).clamp(0, 100);
+                st.progress_pct = pct;
                 SendMessageW(st.progress, PBM_SETPOS, Some(wparam), Some(LPARAM(0)));
                 let step_txt = if st.mode == ActionMode::UninstallOld {
                     if pct < 80 { "步骤：清理旧版程序与快捷方式..." } else { "步骤：完成清理..." }
@@ -1081,6 +1475,13 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                     "步骤 [3/3] 安装完成！"
                 };
                 set_hwnd_text(st.desc_lbl, step_txt);
+                let prog_rc = RECT {
+                    left: st.s(36),
+                    top: st.s(242),
+                    right: st.s(524),
+                    bottom: st.s(276),
+                };
+                let _ = InvalidateRect(Some(hwnd), Some(&prog_rc), false);
             }
             LRESULT(0)
         }
@@ -1089,6 +1490,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             if !ptr.is_null() {
                 let st = &mut *ptr;
                 st.installing = false;
+                st.progress_pct = 100;
                 SendMessageW(st.progress, PBM_SETPOS, Some(WPARAM(100)), Some(LPARAM(0)));
                 set_hwnd_text(st.desc_lbl, &outcome.message);
                 if outcome.mode == ActionMode::UninstallOld {
@@ -1099,13 +1501,14 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                     sync_layout_and_mode(st);
                     set_hwnd_text(st.desc_lbl, &outcome.message);
                     let _ = EnableWindow(st.install_btn, true);
+                    let _ = InvalidateRect(Some(st.install_btn), None, false);
                 } else {
                     st.installed_exe = outcome.launch_exe;
                     sync_layout_and_mode(st);
-                    let _ = ShowWindow(st.progress, SW_SHOWNORMAL);
                     set_hwnd_text(st.desc_lbl, &outcome.message);
                     set_hwnd_text(st.install_btn, "开始使用");
                     let _ = EnableWindow(st.install_btn, true);
+                    let _ = InvalidateRect(Some(st.install_btn), None, false);
                 }
             }
             LRESULT(0)
@@ -1118,11 +1521,22 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                 sync_layout_and_mode(st);
                 set_hwnd_text(st.desc_lbl, &format!("操作失败：{}", err_msg));
                 let _ = EnableWindow(st.install_btn, true);
+                let _ = InvalidateRect(Some(st.install_btn), None, false);
                 MessageBoxW(Some(hwnd), &HSTRING::from(err_msg), w!("操作失败"), MB_OK | MB_ICONERROR);
             }
             LRESULT(0)
         }
         WM_DESTROY => {
+            if !ptr.is_null() {
+                let st = &*ptr;
+                let _ = DeleteObject(st.bg_brush.into());
+                let _ = DeleteObject(st.card_brush.into());
+                let _ = DeleteObject(st.edit_brush.into());
+                let _ = DeleteObject(st.font_normal.into());
+                let _ = DeleteObject(st.font_bold.into());
+                let _ = DeleteObject(st.font_title.into());
+                let _ = DeleteObject(st.font_sub.into());
+            }
             PostQuitMessage(0);
             LRESULT(0)
         }
@@ -1162,7 +1576,7 @@ unsafe fn create_installer_window(show: bool, detected: Option<InstalledApp>) ->
         None => ActionMode::FreshInstall,
     };
 
-    let win_title = HSTRING::from(format!("梨想 PearMind v{} 安装", APP_VERSION));
+    let win_title = HSTRING::from(format!("PearMind v{}", APP_VERSION));
     let base_style = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     let hwnd = CreateWindowExW(
         Default::default(),
@@ -1171,8 +1585,8 @@ unsafe fn create_installer_window(show: bool, detected: Option<InstalledApp>) ->
         if show { base_style | WS_VISIBLE } else { base_style },
         100,
         100,
-        540,
-        256,
+        560,
+        420,
         None,
         None,
         Some(hinstance.into()),
@@ -1184,24 +1598,23 @@ unsafe fn create_installer_window(show: bool, detected: Option<InstalledApp>) ->
     let scale = dpi / 96.0;
     let s = |px: i32| -> i32 { (px as f32 * scale).round() as i32 };
 
-    let win_w = s(540);
-    let win_h = s(256);
+    let win_w = s(560);
+    let win_h = s(420);
     let sw = GetSystemMetrics(SM_CXSCREEN);
     let sh = GetSystemMetrics(SM_CYSCREEN);
     let _ = SetWindowPos(hwnd, None, (sw - win_w) / 2, (sh - win_h) / 2, win_w, win_h, Default::default());
 
-    let round: i32 = 2;
-    let _ = DwmSetWindowAttribute(
-        hwnd,
-        windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE(33),
-        &round as *const _ as *const _,
-        4,
-    );
+    let dark_mode = is_system_dark_mode();
+    let pal = palette_for(dark_mode);
+    apply_installer_dwm_chrome(hwnd, dark_mode);
 
-    let font_normal = make_font(s(16), false);
-    let font_bold = make_font(s(16), true);
-    let font_title = make_font(s(24), true);
-    let bg_brush = CreateSolidBrush(COLORREF(0x00F6_FBF6));
+    let font_normal = make_font(s(16), FW_NORMAL.0 as i32, w!("Microsoft YaHei UI"));
+    let font_bold = make_font(s(17), 600, w!("Microsoft YaHei UI"));
+    let font_title = make_font(s(34), FW_BOLD.0 as i32, w!("Segoe UI"));
+    let font_sub = make_font(s(14), 600, w!("Segoe UI"));
+    let bg_brush = CreateSolidBrush(pal.canvas_bg);
+    let card_brush = CreateSolidBrush(pal.card_bg);
+    let edit_brush = CreateSolidBrush(pal.edit_bg);
 
     // 4 default visible controls on main minimalist page (<= 5):
     // 1. desc_lbl  2. path_edit  3. adv_btn  4. install_btn
@@ -1210,10 +1623,10 @@ unsafe fn create_installer_window(show: bool, detected: Option<InstalledApp>) ->
         w!("STATIC"),
         w!(""),
         WS_CHILD | WS_VISIBLE,
-        s(24),
-        s(92),
-        s(492),
-        s(24),
+        s(42),
+        s(204),
+        s(460),
+        s(28),
         Some(hwnd),
         Some(windows::Win32::UI::WindowsAndMessaging::HMENU(ID_DESC_LBL as *mut _)),
         Some(hinstance.into()),
@@ -1232,10 +1645,10 @@ unsafe fn create_installer_window(show: bool, detected: Option<InstalledApp>) ->
             | WS_BORDER
             | WS_TABSTOP
             | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(ES_AUTOHSCROLL as u32),
-        s(24),
-        s(124),
-        s(492),
-        s(28),
+        s(42),
+        s(242),
+        s(460),
+        s(34),
         Some(hwnd),
         Some(windows::Win32::UI::WindowsAndMessaging::HMENU(ID_PATH_EDIT as *mut _)),
         Some(hinstance.into()),
@@ -1251,11 +1664,11 @@ unsafe fn create_installer_window(show: bool, detected: Option<InstalledApp>) ->
         WS_CHILD
             | WS_VISIBLE
             | WS_TABSTOP
-            | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_PUSHBUTTON as u32),
-        s(24),
-        s(166),
-        s(118),
-        s(36),
+            | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_OWNERDRAW as u32),
+        s(42),
+        s(296),
+        s(136),
+        s(42),
         Some(hwnd),
         Some(windows::Win32::UI::WindowsAndMessaging::HMENU(ID_ADV_BTN as *mut _)),
         Some(hinstance.into()),
@@ -1271,11 +1684,11 @@ unsafe fn create_installer_window(show: bool, detected: Option<InstalledApp>) ->
         WS_CHILD
             | WS_VISIBLE
             | WS_TABSTOP
-            | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_DEFPUSHBUTTON as u32),
-        s(374),
+            | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_OWNERDRAW as u32),
+        s(336),
+        s(296),
         s(166),
-        s(142),
-        s(36),
+        s(42),
         Some(hwnd),
         Some(windows::Win32::UI::WindowsAndMessaging::HMENU(ID_INSTALL_BTN as *mut _)),
         Some(hinstance.into()),
@@ -1284,16 +1697,16 @@ unsafe fn create_installer_window(show: bool, detected: Option<InstalledApp>) ->
     .unwrap();
     set_ctrl_font(install_btn, font_bold);
 
-    // Hidden controls revealed during progress or inside "高级设置"
+    // Hidden controls revealed inside "高级设置" (progress is custom-painted in WM_PAINT)
     let progress = CreateWindowExW(
         Default::default(),
         w!("msctls_progress32"),
         w!(""),
         WS_CHILD,
-        s(24),
-        s(130),
-        s(492),
-        s(18),
+        s(42),
+        s(248),
+        s(460),
+        s(22),
         Some(hwnd),
         Some(windows::Win32::UI::WindowsAndMessaging::HMENU(ID_PROGRESS as *mut _)),
         Some(hinstance.into()),
@@ -1307,11 +1720,11 @@ unsafe fn create_installer_window(show: bool, detected: Option<InstalledApp>) ->
         w!("浏览..."),
         WS_CHILD
             | WS_TABSTOP
-            | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_PUSHBUTTON as u32),
-        s(424),
-        s(123),
-        s(92),
-        s(30),
+            | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_OWNERDRAW as u32),
+        s(416),
+        s(241),
+        s(86),
+        s(36),
         Some(hwnd),
         Some(windows::Win32::UI::WindowsAndMessaging::HMENU(ID_BROWSE_BTN as *mut _)),
         Some(hinstance.into()),
@@ -1325,10 +1738,10 @@ unsafe fn create_installer_window(show: bool, detected: Option<InstalledApp>) ->
         w!("STATIC"),
         w!(""),
         WS_CHILD,
-        s(24),
-        s(160),
-        s(492),
-        s(20),
+        s(42),
+        s(282),
+        s(460),
+        s(22),
         Some(hwnd),
         Some(windows::Win32::UI::WindowsAndMessaging::HMENU(ID_ACTUAL_LBL as *mut _)),
         Some(hinstance.into()),
@@ -1345,10 +1758,10 @@ unsafe fn create_installer_window(show: bool, detected: Option<InstalledApp>) ->
             | WS_GROUP
             | WS_TABSTOP
             | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_AUTORADIOBUTTON as u32),
-        s(26),
-        s(188),
-        s(480),
-        s(22),
+        s(44),
+        s(310),
+        s(456),
+        s(24),
         Some(hwnd),
         Some(windows::Win32::UI::WindowsAndMessaging::HMENU(ID_RAD_UPGRADE as *mut _)),
         Some(hinstance.into()),
@@ -1362,10 +1775,10 @@ unsafe fn create_installer_window(show: bool, detected: Option<InstalledApp>) ->
         w!("BUTTON"),
         w!("修复已安装版本（恢复缺失组件与文档关联）"),
         WS_CHILD | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_AUTORADIOBUTTON as u32),
-        s(26),
-        s(212),
-        s(480),
-        s(22),
+        s(44),
+        s(336),
+        s(456),
+        s(24),
         Some(hwnd),
         Some(windows::Win32::UI::WindowsAndMessaging::HMENU(ID_RAD_REPAIR as *mut _)),
         Some(hinstance.into()),
@@ -1379,10 +1792,10 @@ unsafe fn create_installer_window(show: bool, detected: Option<InstalledApp>) ->
         w!("BUTTON"),
         w!("卸载本地版本（保留个人导图文档）"),
         WS_CHILD | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_AUTORADIOBUTTON as u32),
-        s(26),
-        s(236),
-        s(480),
-        s(22),
+        s(44),
+        s(362),
+        s(456),
+        s(24),
         Some(hwnd),
         Some(windows::Win32::UI::WindowsAndMessaging::HMENU(ID_RAD_UNINSTALL as *mut _)),
         Some(hinstance.into()),
@@ -1397,7 +1810,7 @@ unsafe fn create_installer_window(show: bool, detected: Option<InstalledApp>) ->
         SendMessageW(rad_repair, BM_SETCHECK, Some(WPARAM(1)), Some(LPARAM(0)));
     }
 
-    let chk_y = if detected.is_some() { 268 } else { 194 };
+    let chk_y = if detected.is_some() { 394 } else { 314 };
     let chk_desktop = CreateWindowExW(
         Default::default(),
         w!("BUTTON"),
@@ -1405,10 +1818,10 @@ unsafe fn create_installer_window(show: bool, detected: Option<InstalledApp>) ->
         WS_CHILD
             | WS_TABSTOP
             | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_AUTOCHECKBOX as u32),
-        s(26),
+        s(44),
         s(chk_y),
-        s(230),
-        s(22),
+        s(300),
+        s(24),
         Some(hwnd),
         Some(windows::Win32::UI::WindowsAndMessaging::HMENU(ID_CHK_DESKTOP as *mut _)),
         Some(hinstance.into()),
@@ -1425,10 +1838,10 @@ unsafe fn create_installer_window(show: bool, detected: Option<InstalledApp>) ->
         WS_CHILD
             | WS_TABSTOP
             | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_AUTOCHECKBOX as u32),
-        s(26),
-        s(chk_y + 26),
-        s(230),
-        s(22),
+        s(44),
+        s(chk_y + 28),
+        s(300),
+        s(24),
         Some(hwnd),
         Some(windows::Win32::UI::WindowsAndMessaging::HMENU(ID_CHK_STARTMENU as *mut _)),
         Some(hinstance.into()),
@@ -1445,10 +1858,10 @@ unsafe fn create_installer_window(show: bool, detected: Option<InstalledApp>) ->
         WS_CHILD
             | WS_TABSTOP
             | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_AUTOCHECKBOX as u32),
-        s(26),
-        s(chk_y + 52),
-        s(480),
-        s(22),
+        s(44),
+        s(chk_y + 56),
+        s(456),
+        s(24),
         Some(hwnd),
         Some(windows::Win32::UI::WindowsAndMessaging::HMENU(ID_CHK_ASSOC as *mut _)),
         Some(hinstance.into()),
@@ -1465,10 +1878,10 @@ unsafe fn create_installer_window(show: bool, detected: Option<InstalledApp>) ->
         WS_CHILD
             | WS_TABSTOP
             | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_AUTOCHECKBOX as u32),
-        s(26),
-        s(chk_y + 78),
-        s(260),
-        s(22),
+        s(44),
+        s(chk_y + 84),
+        s(320),
+        s(24),
         Some(hwnd),
         Some(windows::Win32::UI::WindowsAndMessaging::HMENU(ID_CHK_AUTOSTART as *mut _)),
         Some(hinstance.into()),
@@ -1481,8 +1894,14 @@ unsafe fn create_installer_window(show: bool, detected: Option<InstalledApp>) ->
         hwnd,
         scale,
         font_normal,
+        font_bold,
         font_title,
+        font_sub,
+        dark_mode,
         bg_brush,
+        card_brush,
+        edit_brush,
+        progress_pct: 0,
         detected,
         mode: initial_mode,
         advanced_open: false,

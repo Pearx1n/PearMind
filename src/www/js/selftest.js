@@ -1,9 +1,7 @@
-/* MindSpace End-to-End Automated Self-Test (executed via MindSpace.exe --self-test) */
-(function (global) {
-  "use strict";
-  const MS = (global.MS = global.MS || {});
+/* PearMind End-to-End Automated Self-Test (executed via PearMind.exe --self-test) */
+const MS = (window.MS = window.MS || {});
 
-  async function run() {
+export async function run() {
     const errors = [];
     const checks = {};
     const trace = [];
@@ -150,7 +148,11 @@
       targetParent.collapsed = true;
       MS.App.renderAll();
       MS.App.runSearch("UniqueHiddenFormulaTarget9981");
-      assert("collapsed_search_auto_expands", MS.App.state.selectedId === hiddenChild.id && targetParent.collapsed === false);
+      const noYankBeforeJump = targetParent.collapsed === true && (MS.App.state.searchMatches || []).length >= 1;
+      MS.App.jumpSearch(0);
+      assert("collapsed_search_auto_expands",
+        noYankBeforeJump && MS.App.state.selectedId === hiddenChild.id && targetParent.collapsed === false,
+        "noYank=" + noYankBeforeJump + ", sel=" + MS.App.state.selectedId + ", collapsed=" + targetParent.collapsed);
 
       // 5. Verify Multi-Format Import/Export (including OPML XML special chars < > & " ')
       curDoc.root.children[0].note = 'Special chars: <&>"\' test';
@@ -488,8 +490,11 @@
         convertedDoc && convertedDoc.root && convertedDoc.root.title === curDoc.root.title,
         "ok=" + (rtVisio && rtVisio.ok) + ", shapes=" + (parsedVisio && parsedVisio.pages[0] ? parsedVisio.pages[0].shapes.length : 0) + ", vvShapes=" + vvShapes);
 
-      // 14. v2.6.0 Node Double-Click Editing + Shape-Adaptive Centered Editor
+      // 14. v2.6.0/v2.7.1 Node Double-Click Editing + Shape-Adaptive <2px Centered Editor (with & without sidebar)
+      MS.App.toggleFileSidebar(false);
       MS.App.fitToView(true);
+      MS.App.state.zoom = Math.max(1.0, MS.App.state.zoom);
+      MS.App.renderCanvas({ skipHostState: true });
       const dblInfo = MS.App.getLastLayout().nodeMap["n-l1"];
       const dblDom = document.querySelector('#nodes-layer [data-node-id="n-l1"]');
       const dblR = dblDom ? dblDom.getBoundingClientRect() : { left: 200, top: 200, width: 100, height: 32 };
@@ -505,6 +510,10 @@
       const edArea = document.getElementById("inline-editor");
       const edActive = MS.App.state.editingNodeId === "n-l1" && !!edShell && edShell.style.display === "flex";
       const edAlignedCenter = !!edArea && getComputedStyle(edArea).textAlign === "center";
+      const edR1 = edShell ? edShell.getBoundingClientRect() : null;
+      const err1X = edR1 ? Math.abs((edR1.left + edR1.width / 2) - (dblR.left + dblR.width / 2)) : 99;
+      const err1Y = edR1 ? Math.abs((edR1.top + edR1.height / 2) - (dblR.top + dblR.height / 2)) : 99;
+      const edCenter1Ok = err1X < 2 && err1Y < 2;
       const edShapeFits = !!edShell && dblInfo && edShell.getBoundingClientRect().width >= Math.floor(dblInfo.w * MS.App.state.zoom) - 2;
       if (edArea) {
         edArea.value = "DblClickCenteredEdited";
@@ -514,9 +523,30 @@
       const editedNodeRes = MS.App.findNodeInDoc(curDoc, "n-l1");
       const edCommitted = !!(editedNodeRes && editedNodeRes.node.title === "DblClickCenteredEdited");
       MS.App.undo();
+
+      MS.App.toggleFileSidebar(true);
+      MS.App.renderAll({ skipHostState: true });
+      const dblDomSb = document.querySelector('#nodes-layer [data-node-id="n-l1"]');
+      const dblRSb = dblDomSb ? dblDomSb.getBoundingClientRect() : dblR;
+      if (dblDomSb) {
+        dblDomSb.dispatchEvent(new MouseEvent("dblclick", {
+          bubbles: true,
+          cancelable: true,
+          clientX: dblRSb.left + dblRSb.width / 2,
+          clientY: dblRSb.top + dblRSb.height / 2
+        }));
+      }
+      const edR2 = edShell ? edShell.getBoundingClientRect() : null;
+      const err2X = edR2 ? Math.abs((edR2.left + edR2.width / 2) - (dblRSb.left + dblRSb.width / 2)) : 99;
+      const err2Y = edR2 ? Math.abs((edR2.top + edR2.height / 2) - (dblRSb.top + dblRSb.height / 2)) : 99;
+      const edCenterSbOk = err2X < 2 && err2Y < 2;
+      if (edArea) edArea.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      MS.App.toggleFileSidebar(false);
+
       assert("node_dblclick_shape_centered_inline_edit",
-        edActive && edAlignedCenter && edShapeFits && edCommitted,
-        "active=" + edActive + ", center=" + edAlignedCenter + ", fits=" + edShapeFits + ", committed=" + edCommitted);
+        edActive && edAlignedCenter && edShapeFits && edCommitted && edCenter1Ok && edCenterSbOk,
+        "active=" + edActive + ", center=" + edAlignedCenter + ", fits=" + edShapeFits +
+        ", committed=" + edCommitted + ", err1=(" + err1X.toFixed(2) + "," + err1Y.toFixed(2) + "), errSb=(" + err2X.toFixed(2) + "," + err2Y.toFixed(2) + ")");
 
       // 15. v2.6.0 Redesigned Canvas Settings Cards + Preset Layout Library Big Diagrams
       const prevInspTab = MS.App.state.inspTab;
@@ -588,5 +618,4 @@
     });
   }
 
-  MS.SelfTest = { run: run };
-})(window);
+  MS.SelfTest = { run };

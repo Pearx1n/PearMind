@@ -2,8 +2,9 @@ use crate::bridge;
 use crate::job;
 use crate::scheduler::HardwareScheduler;
 use crate::webview::{
-    apply_dwm_chrome, init_webview, HostState, TIMER_SELFTEST, WM_APP_CLOSE_NOW,
-    WM_APP_ENTER_RECOVERY, WM_APP_POST_JSON, WM_APP_RETRY_WEBVIEW, WM_APP_SELFTEST_DONE,
+    apply_dwm_chrome, init_webview, HostState, TIMER_FORCE_CLOSE, TIMER_SELFTEST,
+    WM_APP_CLOSE_NOW, WM_APP_ENTER_RECOVERY, WM_APP_POST_JSON, WM_APP_RETRY_WEBVIEW,
+    WM_APP_SELFTEST_DONE,
 };
 use crate::AppLaunchConfig;
 use serde_json::json;
@@ -21,12 +22,13 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, GetSystemMetrics,
-    GetWindowLongPtrW, KillTimer, LoadCursorW, LoadIconW, MessageBoxW, PostMessageW,
+    GetWindowLongPtrW, KillTimer, LoadCursorW, LoadIconW, MessageBoxW, MINMAXINFO, PostMessageW,
     PostQuitMessage, RegisterClassExW, SendMessageW, SetTimer, SetWindowLongPtrW, SetWindowPos,
     ShowWindow, TranslateMessage, BS_DEFPUSHBUTTON, BS_PUSHBUTTON, CS_HREDRAW, CS_VREDRAW,
     GWLP_USERDATA, HMENU, IDC_ARROW, IDCANCEL, IDYES, MB_ICONQUESTION, MB_YESNOCANCEL, MSG,
     SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOZORDER, SW_SHOWNOACTIVATE, SW_SHOWNORMAL,
-    WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DPICHANGED, WM_SETFONT, WM_SIZE, WM_TIMER, WNDCLASSEXW,
+    WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DPICHANGED, WM_GETMINMAXINFO, WM_SETFONT,
+    WM_SETTINGCHANGE, WM_SIZE, WM_TIMER, WNDCLASSEXW,
     WS_CHILD, WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE,
 };
 
@@ -35,6 +37,7 @@ const ID_WV2_DETAIL: isize = 5002;
 const ID_WV2_RETRY: isize = 5003;
 const ID_WV2_REPAIR: isize = 5004;
 const ID_WV2_EXIT: isize = 5005;
+const FORCE_CLOSE_TIMEOUT_MS: u32 = 2500;
 
 struct WindowHolder {
     state: Rc<RefCell<HostState>>,
@@ -192,6 +195,16 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             }
             LRESULT(0)
         }
+        WM_GETMINMAXINFO => {
+            if lparam.0 != 0 {
+                let dpi = GetDpiForWindow(hwnd).max(96) as f32;
+                let scale = dpi / 96.0;
+                let mmi = &mut *(lparam.0 as *mut MINMAXINFO);
+                mmi.ptMinTrackSize.x = (960.0 * scale).round() as i32;
+                mmi.ptMinTrackSize.y = (640.0 * scale).round() as i32;
+            }
+            LRESULT(0)
+        }
         WM_DPICHANGED => {
             if !ptr.is_null() && lparam.0 != 0 {
                 let rc = &*(lparam.0 as *const windows::Win32::Foundation::RECT);
@@ -255,27 +268,51 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             }
             DefWindowProcW(hwnd, msg, wparam, lparam)
         }
+        WM_SETTINGCHANGE => {
+            if !ptr.is_null() {
+                let new_dark = bridge::is_system_dark_mode();
+                let mut st = (&*ptr).state.borrow_mut();
+                if new_dark != st.sys_dark {
+                    st.sys_dark = new_dark;
+                    apply_dwm_chrome(
+                        hwnd,
+                        new_dark,
+                        if new_dark { "#15261D" } else { "#EEF7EF" },
+                        if new_dark { "#ECFDF5" } else { "#163020" },
+                    );
+                    st.post_json(&json!({
+                        "type": "host.systemThemeChanged",
+                        "payload": { "systemDark": new_dark }
+                    }));
+                }
+            }
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
         WM_APP_SELFTEST_DONE | WM_APP_CLOSE_NOW => {
             let _ = DestroyWindow(hwnd);
             LRESULT(0)
         }
         WM_TIMER => {
+            if wparam.0 == TIMER_FORCE_CLOSE {
+                let _ = KillTimer(Some(hwnd), TIMER_FORCE_CLOSE);
+                if !ptr.is_null() {
+                    (&*ptr).state.borrow_mut().force_close = true;
+                }
+                let _ = DestroyWindow(hwnd);
+                return LRESULT(0);
+            }
             if wparam.0 == TIMER_SELFTEST && !ptr.is_null() {
                 let _ = KillTimer(Some(hwnd), TIMER_SELFTEST);
-                let (selftest_rp, bench_rp, recov_rp) = {
+                let (selftest_rp, recov_rp) = {
                     let mut st = (&*ptr).state.borrow_mut();
                     st.exit_code = 1;
                     (
                         st.selftest_report.clone(),
-                        st.bench_report.as_ref().map(|(p, _)| p.clone()),
                         st.wv2_recovery_report.clone(),
                     )
                 };
                 if let Some(rp) = selftest_rp {
                     let _ = fs::write(&rp, b"{\"passed\":false,\"errors\":[\"Self-test timed out.\"]}");
-                }
-                if let Some(rp) = bench_rp {
-                    let _ = fs::write(&rp, b"{\"passed\":false,\"errors\":[\"Benchmark timed out.\"]}");
                 }
                 if let Some(rp) = recov_rp {
                     let _ = fs::write(&rp, b"{\"passed\":false,\"errors\":[\"Recovery test timed out.\"]}");
@@ -297,28 +334,33 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                         st.webview.is_some(),
                     )
                 };
-                if !force_close && !is_headless && is_dirty {
+                if !force_close && !is_headless {
                     if has_wv {
+                        if !is_dirty {
+                            let _ = SetTimer(Some(hwnd), TIMER_FORCE_CLOSE, FORCE_CLOSE_TIMEOUT_MS, None);
+                        }
                         holder.state.borrow().post_json(&json!({
                             "type": "host.requestClose",
                             "payload": {}
                         }));
                         return LRESULT(0);
                     }
-                    let ans = MessageBoxW(
-                        Some(hwnd),
-                        w!("当前思维导图有尚未保存的更改，是否在退出前保存？"),
-                        w!("梨想 PearMind"),
-                        MB_YESNOCANCEL | MB_ICONQUESTION,
-                    );
-                    if ans == IDCANCEL {
-                        return LRESULT(0);
-                    }
-                    if ans == IDYES {
-                        let mut st = holder.state.borrow_mut();
-                        st.close_after_save = true;
-                        st.post_json(&json!({ "type": "host.saveAndClose", "payload": {} }));
-                        return LRESULT(0);
+                    if is_dirty {
+                        let ans = MessageBoxW(
+                            Some(hwnd),
+                            w!("当前思维导图有尚未保存的更改，是否在退出前保存？"),
+                            w!("梨想 PearMind"),
+                            MB_YESNOCANCEL | MB_ICONQUESTION,
+                        );
+                        if ans == IDCANCEL {
+                            return LRESULT(0);
+                        }
+                        if ans == IDYES {
+                            let mut st = holder.state.borrow_mut();
+                            st.close_after_save = true;
+                            st.post_json(&json!({ "type": "host.saveAndClose", "payload": {} }));
+                            return LRESULT(0);
+                        }
                     }
                 }
             }
@@ -392,8 +434,8 @@ pub fn run_app_window(launch: AppLaunchConfig, runtime_dir: PathBuf, www_dir: Pa
         apply_dwm_chrome(
             hwnd,
             sys_dark,
-            if sys_dark { "#1E293B" } else { "#EEF7EF" },
-            if sys_dark { "#F1F5F9" } else { "#163020" },
+            if sys_dark { "#15261D" } else { "#EEF7EF" },
+            if sys_dark { "#ECFDF5" } else { "#163020" },
         );
 
         let paths = bridge::get_app_paths();
@@ -401,16 +443,10 @@ pub fn run_app_window(launch: AppLaunchConfig, runtime_dir: PathBuf, www_dir: Pa
 
         let simulate_wv2_failure = launch.wv2_recovery_test.is_some();
         let is_headless = launch.selftest_report.is_some()
-            || launch.bench_report.is_some()
             || launch.wv2_recovery_test.is_some()
             || launch.job_hold_file.is_some();
 
-        let bench_secs = launch.bench_report.as_ref().map(|(_, s)| *s).unwrap_or(0);
-        let timeout_ms = if bench_secs > 0 {
-            ((bench_secs + 120) * 1000).min(u32::MAX as u64) as u32
-        } else {
-            90_000
-        };
+        let timeout_ms: u32 = 90_000;
 
         let is_ephemeral_wv2 = is_headless && launch.job_hold_file.is_none();
         let state_rc = Rc::new(RefCell::new(HostState {
@@ -419,7 +455,6 @@ pub fn run_app_window(launch: AppLaunchConfig, runtime_dir: PathBuf, www_dir: Pa
             www_dir,
             startup_file: launch.startup_file,
             selftest_report: launch.selftest_report,
-            bench_report: launch.bench_report,
             wv2_recovery_report: launch.wv2_recovery_test,
             job_hold_file: launch.job_hold_file,
             simulate_wv2_failure,
@@ -432,6 +467,7 @@ pub fn run_app_window(launch: AppLaunchConfig, runtime_dir: PathBuf, www_dir: Pa
             controller: None,
             webview: None,
             is_dirty: false,
+            sys_dark,
             force_close: false,
             close_after_save: false,
             exit_code: 0,

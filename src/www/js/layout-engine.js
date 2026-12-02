@@ -1,9 +1,7 @@
 /* MindSpace Hybrid Recursive Layout & Geometry Engine */
-(function (global) {
-  "use strict";
-  const MS = (global.MS = global.MS || {});
+const MS = (window.MS = window.MS || {});
 
-  function H() { return MS.LayoutHelpers; }
+function H() { return MS.LayoutHelpers; }
   function computeTaskStats(node) { return H().computeTaskStats(node); }
   function measureNode(node, depth, cfg, docDefaultFont) { return H().measureNode(node, depth, cfg, docDefaultFont); }
   function resolveEffectiveConfig(node, inheritedCfg, globalCfg) { return H().resolveEffectiveConfig(node, inheritedCfg, globalCfg); }
@@ -227,6 +225,8 @@
   }
 
   function flattenCoords(info, originX, originY, globalCfg) {
+    info.originX = originX;
+    info.originY = originY;
     const manual = globalCfg.structure === "manual";
     const dx = info.node.dx || 0;
     const dy = info.node.dy || 0;
@@ -395,7 +395,55 @@
     }
   }
 
-  function computeLayout(doc, customLayouts, customPalettes) {
+  function computeLayout(doc, customLayouts, customPalettes, opts) {
+    if (
+      opts &&
+      opts.degradedViewport &&
+      opts.prevLayout &&
+      Array.isArray(opts.draggedTopIds) &&
+      opts.draggedTopIds.length &&
+      opts.prevLayout.nodes &&
+      opts.prevLayout.nodes.length > 80
+    ) {
+      const prev = opts.prevLayout;
+      const gCfg = prev.globalCfg;
+      let bMinX = prev.bounds.minX + 48;
+      let bMinY = prev.bounds.minY + 48;
+      let bMaxX = prev.bounds.maxX - 48;
+      let bMaxY = prev.bounds.maxY - 48;
+      let allCached = true;
+      const expandSubBounds = (item) => {
+        bMinX = Math.min(bMinX, item.x);
+        bMinY = Math.min(bMinY, item.y);
+        bMaxX = Math.max(bMaxX, item.x + item.w);
+        bMaxY = Math.max(bMaxY, item.y + item.h);
+        if (item.children) item.children.forEach(expandSubBounds);
+      };
+      for (let i = 0; i < opts.draggedTopIds.length; i++) {
+        const subInfo = prev.nodeMap[opts.draggedTopIds[i]];
+        if (!subInfo || subInfo.depth === 0 || typeof subInfo.originX !== "number") {
+          allCached = false;
+          break;
+        }
+        flattenCoords(subInfo, subInfo.originX, subInfo.originY, gCfg);
+        expandSubBounds(subInfo);
+      }
+      if (allCached && prev.nodeMap[doc.root.id]) {
+        const nextEdges = [];
+        collectEdges(prev.nodeMap[doc.root.id], nextEdges);
+        prev.edges = nextEdges;
+        prev.bounds = {
+          minX: bMinX - 48,
+          minY: bMinY - 48,
+          maxX: bMaxX + 48,
+          maxY: bMaxY + 48,
+          width: bMaxX - bMinX + 96,
+          height: bMaxY - bMinY + 96
+        };
+        return prev;
+      }
+    }
+
     const baseLayout = MS.LayoutPresets.getById(doc.layoutId, customLayouts);
     const globalCfg = Object.assign({}, baseLayout, doc.layoutOverrides || {});
     const palette = MS.PalettePresets.getById(doc.paletteId, customPalettes);
@@ -681,10 +729,7 @@
     };
   }
 
-  MS.LayoutEngine = {
-    computeLayout: computeLayout,
-    computeTaskStats: computeTaskStats,
-    measureNode: measureNode,
-    boxesOverlap: boxesOverlap
-  };
-})(window);
+export { computeLayout, computeTaskStats, measureNode, boxesOverlap };
+export const LayoutEngine = { computeLayout, computeTaskStats, measureNode, boxesOverlap };
+
+MS.LayoutEngine = LayoutEngine;

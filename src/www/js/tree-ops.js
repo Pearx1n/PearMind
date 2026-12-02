@@ -170,7 +170,7 @@ export function deleteNode(nodeId) {
   }
   if (Array.isArray(doc.summaries)) {
     const idSet = new Set(removable);
-    doc.summaries = doc.summaries.filter((s) => !idSet.has(s.targetId));
+    doc.summaries = doc.summaries.filter((s) => !idSet.has(s.targetId) && !idSet.has(s.parentId) && !(s.summaryNode && idSet.has(s.summaryNode.id)));
   }
   setSelection([nextFocus], nextFocus);
   hooks.renderAll();
@@ -301,10 +301,10 @@ export function openLeadIconPickerForSelection() {
   if (!target) return;
   openNodeIconModal(
     target.node.leadIcon,
-    (iconId) => {
+    (iconId, color) => {
       recordUndo("设置引导图标");
       getSelectedNodes().forEach((n) => {
-        n.leadIcon = { enabled: true, id: iconId, color: (n.leadIcon && n.leadIcon.color) || "" };
+        n.leadIcon = { enabled: true, id: iconId, color: color !== undefined ? color : ((n.leadIcon && n.leadIcon.color) || "") };
       });
       hooks.renderAll();
     },
@@ -479,7 +479,15 @@ export function addSummaryForNode(nodeId) {
     return;
   }
   recordUndo("添加概括总结");
-  doc.summaries.push({ id: MS.IO.genId("sum"), parentId: parent.id, startIdx, endIdx, style: "curly", text: "阶段总结" });
+  doc.summaries.push({
+    id: MS.IO.genId("sum"),
+    parentId: parent.id,
+    startIdx,
+    endIdx,
+    style: "curly",
+    text: "阶段总结",
+    summaryNode: MS.IO.makeBasicNode("阶段总结")
+  });
   hooks.renderAll();
 }
 

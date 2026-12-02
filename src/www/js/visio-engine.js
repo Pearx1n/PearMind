@@ -1,8 +1,6 @@
 /* PearMind Microsoft Visio (.vsdx / .vdx) Exporter, Parser & SVG Renderer */
-(function (global) {
-  "use strict";
-  const MS = (global.MS = global.MS || {});
-  const PX_PER_IN = 96;
+const MS = (window.MS = window.MS || {});
+const PX_PER_IN = 96;
 
   function escXml(s) {
     return String(s == null ? "" : s)
@@ -773,10 +771,7 @@
     };
   }
 
-  MS.Visio = {
-    buildVsdxEntries: buildVsdxEntries,
-    parseVisioPackage: parseVisioPackage,
-    renderVisioPageSvg: renderVisioPageSvg,
-    toMindMapDoc: toMindMapDoc
-  };
-})(window);
+export { buildVsdxEntries, parseVisioPackage, renderVisioPageSvg, toMindMapDoc };
+export const Visio = { buildVsdxEntries, parseVisioPackage, renderVisioPageSvg, toMindMapDoc };
+
+MS.Visio = Visio;

@@ -1,8 +1,6 @@
 /* MindSpace Unified Node Lead-Icon Library (84 icons matching app stroke/duotone UI style) */
-(function (global) {
-  "use strict";
-  const MS = (global.MS = global.MS || {});
-  const SVG_NS = "http://www.w3.org/2000/svg";
+const MS = (window.MS = window.MS || {});
+const SVG_NS = "http://www.w3.org/2000/svg";
 
   function makeList() {
     return [
@@ -454,10 +452,11 @@
     return g;
   }
 
-  MS.NodeIcons = {
-    list: list,
-    byId: byId,
-    toHtmlSvg: toHtmlSvg,
-    createSvgGroup: createSvgGroup
-  };
-})(window);
+export const NodeIcons = {
+  list,
+  byId,
+  toHtmlSvg,
+  createSvgGroup
+};
+
+MS.NodeIcons = NodeIcons;

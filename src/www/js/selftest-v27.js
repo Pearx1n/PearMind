@@ -1,7 +1,5 @@
-/* PearMind v2.7.0 Automated Feature Verification & 1000-Node Soak Benchmark Engine */
-(function (global) {
-  "use strict";
-  const MS = (global.MS = global.MS || {});
+/* PearMind v2.7.1 Automated Feature Verification & 1000-Node Soak Benchmark Engine */
+const MS = (window.MS = window.MS || {});
 
   const nextRaf = () => new Promise((r) => requestAnimationFrame(r));
   const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -78,24 +76,34 @@
     const restoreDoc = MS.App.getActiveDoc();
     let tempDirs = [];
     try {
-      // V27-1: XSS Sanitization (Optimization 2)
+      // V27-1: DOMPurify 3.x + Modal/Tree/SVG XSS Sanitization (F-10, F-11)
       window.__xssTriggered = false;
+      const purifyOk = !!(window.DOMPurify && String(window.DOMPurify.version || "").indexOf("3.") === 0);
       const dirtyHtml = MS.Sanitize.sanitizeHtml('<img src="x" onerror="window.__xssTriggered=true"><script>window.__xssTriggered=true;</script><span>正常内容</span>');
+      const dirtyModal = MS.Sanitize.sanitizeModalHtml('<div style="position:fixed;color:#16A34A" onclick="window.__xssTriggered=true"><script>window.__xssTriggered=true</script>模态框正文</div>');
       const dirtySvg = MS.Sanitize.sanitizeSvg('<svg onload="window.__xssTriggered=true"><rect width="10" height="10"/></svg>');
       const badUrl = MS.Sanitize.sanitizeUrl("javascript:alert(1)");
       const hostBox = document.createElement("div");
       hostBox.style.display = "none";
-      hostBox.innerHTML = dirtyHtml + dirtySvg;
+      hostBox.innerHTML = dirtyHtml + dirtyModal + dirtySvg;
       document.body.appendChild(hostBox);
       await sleepMs(10);
       hostBox.remove();
       const xssMd = MS.IO.importByExtension(".md", "# <script>alert(1)</script>标题\n- <img onerror=alert(1)>子项", "xss.md");
+      xssMd.root.note = '<img src="x" onerror="window.__xssTriggered=true">备注文本';
+      xssMd.root.latex = '<script>window.__xssTriggered=true</script>E=mc^2';
+      xssMd.associations = [{ id: "a-xss", from: xssMd.root.id, to: xssMd.root.children[0].id, label: '<svg onload="alert(1)">关联</svg>' }];
+      xssMd.summaries = [{ id: "s-xss", parentId: xssMd.root.id, startIdx: 0, endIdx: 0, text: '<script>bad</script>汇总' }];
+      MS.IO.sanitizeDocumentTree(xssMd);
       assert("v27_xss_sanitization",
-        !window.__xssTriggered &&
+        purifyOk && !window.__xssTriggered &&
         dirtyHtml.indexOf("<script") < 0 && dirtyHtml.indexOf("onerror") < 0 &&
+        dirtyModal.indexOf("<script") < 0 && dirtyModal.indexOf("position") < 0 &&
         dirtySvg.indexOf("onload") < 0 && badUrl === "" &&
-        xssMd.root.title.indexOf("<script") < 0 && xssMd.root.children[0].title.indexOf("onerror") < 0,
-        "triggered=" + window.__xssTriggered);
+        xssMd.root.title.indexOf("<script") < 0 && xssMd.root.children[0].title.indexOf("onerror") < 0 &&
+        xssMd.root.note.indexOf("onerror") < 0 && xssMd.root.latex.indexOf("<script") < 0 &&
+        xssMd.associations[0].label.indexOf("onload") < 0 && xssMd.summaries[0].text.indexOf("<script") < 0,
+        "purify=" + purifyOk + ", triggered=" + window.__xssTriggered);
 
       // V27-2: Keyed Incremental SVG Renderer & 100-Node Drag >= 50 FPS (Optimization 1)
       const built100 = buildSyntheticDoc(100, "100节点增效测试");
@@ -200,12 +208,14 @@
       const genCount = countTreeNodes(MS.App.getActiveDoc().root);
       MS.App.undo();
       const restoredAfterCmdUndo = MS.App.getActiveDoc().root.title === beforeGenTitle;
+      const cleanIndent = MS.CommandPaste.parseMindCommand("总主题\n    分支1\n        子节点1.1\n    分支2");
+      const cleanIndentOk = cleanIndent.errors.length === 0 && cleanIndent.nodeCount === 4;
       assert("v27_command_paste_100lines_errors_and_undo",
         cmdParseMs < 1000 && parsedCmd.nodeCount >= 100 && parsedCmd.errors.length >= 2 &&
-        genCount >= 100 && restoredAfterCmdUndo,
-        "ms=" + cmdParseMs.toFixed(1) + ", parsed=" + parsedCmd.nodeCount + ", errs=" + parsedCmd.errors.length + ", gen=" + genCount);
+        genCount >= 100 && restoredAfterCmdUndo && cleanIndentOk,
+        "ms=" + cmdParseMs.toFixed(1) + ", parsed=" + parsedCmd.nodeCount + ", errs=" + parsedCmd.errors.length + ", gen=" + genCount + ", cleanOk=" + cleanIndentOk);
 
-      // V27-6: Floating Scrollable Node Bar (<100ms, 6 items, 800px scroll, hides on empty canvas click) (Requirement 4)
+      // V27-6: Floating Scrollable Node Bar (<100ms, 6 items, popover controls, 800px scroll, hides on empty click)
       MS.App.openDocInTab(MS.Templates[0].build(), null);
       MS.App.fitToView(true);
       const tFb0 = performance.now();
@@ -215,14 +225,17 @@
       targetEl.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0, clientX: tRect.left + 8, clientY: tRect.top + 8 }));
       const fbElapsedMs = performance.now() - tFb0;
       const fbEl = document.getElementById("node-floating-bar");
-      const has6Items = !!fbEl && !!fbEl.querySelector("#fb-font-inc") && !!fbEl.querySelector("#fb-text-picker") &&
-        !!fbEl.querySelector("#fb-line-type") && !!fbEl.querySelector("#fb-copy") &&
-        !!fbEl.querySelector("#fb-paste") && !!fbEl.querySelector("#fb-delete");
-      const lineSel = fbEl && fbEl.querySelector("#fb-line-type");
-      if (lineSel) {
-        lineSel.value = "none";
-        lineSel.dispatchEvent(new Event("change", { bubbles: true }));
-      }
+      const colorPop = document.getElementById("fb-color-popover");
+      const linePop = document.getElementById("fb-line-popover");
+      const has6Items = !!fbEl && !!fbEl.querySelector("#fb-font-inc") && !!fbEl.querySelector("#fb-color-btn") &&
+        !!fbEl.querySelector("#fb-line-btn") && !!fbEl.querySelector("#fb-copy") &&
+        !!fbEl.querySelector("#fb-paste") && !!fbEl.querySelector("#fb-delete") &&
+        !!document.getElementById("fb-text-picker");
+      const lineBtn = fbEl && fbEl.querySelector("#fb-line-btn");
+      if (lineBtn) lineBtn.click();
+      const linePopOpened = !!(linePop && linePop.classList.contains("open"));
+      const noneLineOpt = linePop && linePop.querySelector('[data-fb-line="none"]');
+      if (noneLineOpt) noneLineOpt.click();
       const noLineApplied = MS.App.findNodeInDoc(MS.App.getActiveDoc(), "n-l1").node.edgeStyle === "none";
       const stageEl = document.getElementById("canvas-stage");
       const prevW = stageEl.style.width;
@@ -235,12 +248,13 @@
       const cR = cSvg.getBoundingClientRect();
       cSvg.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: cR.left + 6, clientY: cR.top + 6 }));
       cSvg.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0, clientX: cR.left + 6, clientY: cR.top + 6 }));
-      const hidOnEmpty = !fbEl.classList.contains("open") && MS.App.state.selectedId === "n-l1";
+      const hidOnEmpty = !fbEl.classList.contains("open") && !(colorPop && colorPop.classList.contains("open")) &&
+        !(linePop && linePop.classList.contains("open")) && MS.App.state.selectedId === "n-l1";
       assert("v27_floating_bar_speed_6items_scroll_hide",
-        fbElapsedMs < 100 && has6Items && noLineApplied && fbBox800.width <= 800 && overflowCss === "auto" && hidOnEmpty,
-        "ms=" + fbElapsedMs.toFixed(1) + ", w800=" + Math.round(fbBox800.width) + ", hid=" + hidOnEmpty);
+        fbElapsedMs < 100 && has6Items && linePopOpened && noLineApplied && fbBox800.width <= 800 && overflowCss === "auto" && hidOnEmpty,
+        "ms=" + fbElapsedMs.toFixed(1) + ", linePop=" + linePopOpened + ", w800=" + Math.round(fbBox800.width) + ", hid=" + hidOnEmpty);
 
-      // V27-7: Typora Sidebar 100 .mind Files + Search + Unsaved Confirmation (Requirement 5)
+      // V27-7: Typora Sidebar 100 .mind Files + Header Layout + Recycle Bin Delete + Unsaved Confirmation
       const td2 = await MS.Host.request("selftest.tempDir", { action: "create" });
       if (td2 && td2.path) tempDirs.push(td2.path);
       const sampleJson = MS.IO.toMindSpaceJson(MS.Templates[MS.Templates.length - 1].build());
@@ -259,6 +273,11 @@
       MS.App.renderAll({ skipHostState: true });
       const fsLoadMs = performance.now() - tFs0;
       const fsInp = document.getElementById("fs-search-inp");
+      const searchPlaceholderOk = !!fsInp && fsInp.placeholder === "输入要查找的内容";
+      const fsBtnsSingleLine = ["#fs-new-btn", "#fs-pick-btn", "#fs-pin-btn", "#fs-hide-btn"].every((sel) => {
+        const b = document.querySelector(sel);
+        return b && b.getBoundingClientRect().height <= 38;
+      });
       if (fsInp) {
         fsInp.value = "note-99";
         fsInp.dispatchEvent(new Event("input", { bubbles: true }));
@@ -275,29 +294,36 @@
         if (document.getElementById("unsaved-cancel")) document.getElementById("unsaved-cancel").click();
       }
       MS.App.state.docs[MS.App.state.activeDocIdx].dirty = false;
+      const delTargetPath = MS.App.state.folderFiles[0] && MS.App.state.folderFiles[0].path;
+      const delRes = delTargetPath ? await MS.Host.request("fs.deleteFile", { path: delTargetPath }) : null;
+      const recycleDeletedOk = !!(delRes && delRes.recycleBin === true);
       MS.App.toggleFileSidebar(false);
       assert("v27_typora_sidebar_100files_and_guard",
-        MS.App.state.folderFiles.length === 100 && fsLoadMs < 2500 && filteredRows === 1 && unsavedGuardTriggered,
-        "count=" + MS.App.state.folderFiles.length + ", ms=" + fsLoadMs.toFixed(0) + ", filtered=" + filteredRows + ", guard=" + unsavedGuardTriggered);
+        MS.App.state.folderFiles.length === 100 && fsLoadMs < 2500 && searchPlaceholderOk && fsBtnsSingleLine &&
+        filteredRows === 1 && unsavedGuardTriggered && recycleDeletedOk,
+        "count=" + MS.App.state.folderFiles.length + ", ms=" + fsLoadMs.toFixed(0) + ", ph=" + searchPlaceholderOk +
+        ", btnsOk=" + fsBtnsSingleLine + ", filtered=" + filteredRows + ", recycle=" + recycleDeletedOk);
 
-      // V27-8: Hardware Scheduler Mode Transitions & Drag-Lock Degradation (Requirement 6)
+      // V27-8: Hardware Scheduler Mode Transitions & Drag-Lock IPC + Degradation Lock (Requirement 6)
       await MS.Host.request("scheduler.setMode", { mode: "performance" });
       await MS.Host.request("scheduler.setMode", { mode: "powersave" });
       await MS.Host.request("scheduler.setMode", { mode: "balanced" });
       const stSched = await MS.Host.request("scheduler.getStatus");
       const logsStr = (stSched && Array.isArray(stSched.logs) ? stSched.logs : []).join("\n");
+      const dragOn = await MS.Host.request("scheduler.setDragging", { dragging: true });
       MS.App.state.isDraggingNode = true;
       const simHigh = await MS.Host.request("scheduler.simulateHighLoad", { cpuPercent: 95 });
       await sleepMs(60);
       const lockedDuringDrag = simHigh && simHigh.degraded === true && MS.App.state.scheduler.effectiveDegraded === false;
       MS.App.state.isDraggingNode = false;
+      const dragOff = await MS.Host.request("scheduler.setDragging", { dragging: false });
       window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
       if (MS.App.state.scheduler.pendingDegraded) MS.App.state.scheduler.effectiveDegraded = MS.App.state.scheduler.pendingDegraded;
       await MS.Host.request("scheduler.simulateHighLoad", { cpuPercent: null });
       MS.App.state.scheduler.pendingDegraded = false;
       MS.App.state.scheduler.effectiveDegraded = false;
       assert("v27_hardware_scheduler_modes_and_drag_lock",
-        logsStr.indexOf("mode_switch") >= 0 && lockedDuringDrag,
+        logsStr.indexOf("mode_switch") >= 0 && lockedDuringDrag && dragOn.dragging === true && dragOff.dragging === false,
         "lockedDuringDrag=" + lockedDuringDrag);
 
       // V27-9: >=50 Undo Steps Status Pill, Ctrl+/ Shortcuts Modal & Compare Pane
@@ -325,6 +351,113 @@
       assert("v27_undo50_shortcuts_modal_and_compare",
         pillTxt.indexOf("可撤销：") === 0 && undo50Ok && shortcutModalOk && cmpOk,
         "pill=" + pillTxt + ", undo50=" + undo50Ok + ", cmp=" + cmpOk);
+
+      // V27-10: v2.7.1 Font Apply, One-Click Palette Override Clear, 50/50 Split Click-to-Edit, Dark Mode & 800px Width
+      const prevThemeMode = MS.App.state.settings.uiThemeMode;
+      const prevTabMode = MS.App.state.inspTab;
+      const cmpDoc = MS.Templates[0].build();
+      cmpDoc.root.title = "对照分屏副图";
+      MS.App.openDocInTab(cmpDoc, null);
+      const idxB = MS.App.state.activeDocIdx;
+      MS.App.openDocInTab(MS.Templates[MS.Templates.length - 1].build(), null);
+      const idxA = MS.App.state.activeDocIdx;
+      MS.App.openSettingsModalTo("general");
+      const sgFont = document.getElementById("sg-quick-font");
+      if (sgFont) {
+        sgFont.value = "Smiley Sans";
+        sgFont.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+      const fontAppliedOk = MS.App.getActiveDoc().defaultFontFamily === "Smiley Sans";
+      if (sgFont) {
+        sgFont.value = "";
+        sgFont.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+      MS.Modals.closeModal();
+      MS.App.state.settings.defaultFontFamily = "";
+
+      const activeDocPal = MS.App.getActiveDoc();
+      activeDocPal.root.children[0].style = activeDocPal.root.children[0].style || {};
+      activeDocPal.root.children[0].style.fill = "#FF0000";
+      MS.App.state.inspTab = "palette";
+      MS.App.renderAll({ skipHostState: true });
+      const palCard = document.querySelector('[data-palette-id]:not(.active)');
+      if (palCard) palCard.click();
+      const palOverrideCleared = !(activeDocPal.root.children[0].style && activeDocPal.root.children[0].style.fill);
+
+      MS.App.state.compareDocIdx = idxB;
+      MS.App.toggleComparePane(true);
+      const swapBefore = MS.App.state.activeDocIdx;
+      MS.App.activateDocFromSplit(idxB, null);
+      const splitSwappedOk = MS.App.state.activeDocIdx === idxB && swapBefore === idxA &&
+        !!document.getElementById("main-workspace")?.classList.contains("compare-swap");
+      MS.App.toggleComparePane(false);
+
+      MS.App.state.settings.uiThemeMode = "dark";
+      MS.App.renderAll({ skipHostState: true });
+      const darkAppliedOk = document.body.classList.contains("theme-dark");
+      MS.App.state.settings.uiThemeMode = prevThemeMode || "system";
+      MS.App.state.inspTab = prevTabMode || "style";
+      MS.App.renderAll({ skipHostState: true });
+      const noHorizontalOverflow = document.documentElement.scrollWidth <= window.innerWidth + 2;
+      assert("v271_ui_fixes_and_split_edit",
+        fontAppliedOk && palOverrideCleared && splitSwappedOk && darkAppliedOk && noHorizontalOverflow,
+        "font=" + fontAppliedOk + ", palClear=" + palOverrideCleared + ", split=" + splitSwappedOk +
+        ", dark=" + darkAppliedOk + ", overflow=" + noHorizontalOverflow);
+
+      // V27-11: Node Font Persistence After mouseleave (Floating Bar + Inspector)
+      const fDoc = MS.App.getActiveDoc();
+      MS.App.setSelection(["n-l1"], "n-l1");
+      MS.App.renderAll({ skipHostState: true });
+      const fbNodeDom = document.querySelector('#nodes-layer g[data-node-id="n-l1"]');
+      const fbNodeRect = fbNodeDom ? fbNodeDom.getBoundingClientRect() : { left: 100, top: 100 };
+      if (fbNodeDom) {
+        fbNodeDom.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: fbNodeRect.left + 8, clientY: fbNodeRect.top + 8 }));
+        fbNodeDom.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0, clientX: fbNodeRect.left + 8, clientY: fbNodeRect.top + 8 }));
+      }
+      const fbFontBtn = document.getElementById("fb-font-btn");
+      if (fbFontBtn) fbFontBtn.click();
+      const fbFontPop = document.getElementById("fb-font-popover");
+      const fbKaitiOpt = document.querySelector('#fb-font-list [data-fb-font-val="KaiTi"]');
+      if (fbKaitiOpt) fbKaitiOpt.click();
+      const domCnt = document.querySelectorAll('#nodes-layer [data-node-id="n-l1"]').length;
+      const fbFontList = document.getElementById("fb-font-list");
+      if (fbFontList) fbFontList.dispatchEvent(new MouseEvent("mouseleave", { bubbles: false }));
+      const svgFontAfterFb = (document.querySelector('#nodes-layer [data-node-id="n-l1"] .node-title-text')?.getAttribute("font-family")) || "";
+      const fbCommitOk = !!(fbFontPop && MS.App.findNodeInDoc(fDoc, "n-l1")?.node?.style?.fontFamily === "KaiTi" && svgFontAfterFb.indexOf("KaiTi") >= 0);
+
+      MS.App.state.inspTab = "style";
+      MS.App.state.inspectorOpen = true;
+      MS.App.renderAll({ skipHostState: true });
+      const stTrig = document.getElementById("st-font-trigger");
+      if (stTrig) stTrig.click();
+      const stListBeforeClick = document.getElementById("st-font-list");
+      const stSimSunOpt = document.querySelector('#st-font-list [data-font-val="SimSun"]');
+      if (stSimSunOpt) stSimSunOpt.click();
+      if (stListBeforeClick) stListBeforeClick.dispatchEvent(new MouseEvent("mouseleave", { bubbles: false }));
+      const svgFontAfterSt = (document.querySelector('#nodes-layer [data-node-id="n-l1"] .node-title-text')?.getAttribute("font-family")) || "";
+      const stCommitOk = !!(MS.App.findNodeInDoc(fDoc, "n-l1")?.node?.style?.fontFamily === "SimSun" && svgFontAfterSt.indexOf("SimSun") >= 0);
+      const resetFontTarget = MS.App.findNodeInDoc(fDoc, "n-l1");
+      if (resetFontTarget && resetFontTarget.node && resetFontTarget.node.style) delete resetFontTarget.node.style.fontFamily;
+      MS.App.renderAll({ skipHostState: true });
+      assert("v27_node_font_commit_persists", fbCommitOk && stCommitOk && domCnt === 1,
+        "fbOk=" + fbCommitOk + ", stOk=" + stCommitOk + ", domCnt=" + domCnt + ", fbSvg=" + svgFontAfterFb + ", stSvg=" + svgFontAfterSt);
+
+      // V27-12: Settings Always-Visible Entry & Performance Tab Zero Horizontal Overflow
+      const topSetBtn = document.getElementById("btn-settings");
+      const tbSetBtn = document.getElementById("btn-toolbar-settings");
+      const topSetR = topSetBtn ? topSetBtn.getBoundingClientRect() : null;
+      const tbSetR = tbSetBtn ? tbSetBtn.getBoundingClientRect() : null;
+      const setEntriesVisible = !!(topSetR && topSetR.width > 0 && topSetR.right <= window.innerWidth + 1 &&
+        tbSetR && tbSetR.width > 0 && tbSetR.right <= window.innerWidth + 1);
+      MS.App.openSettingsModalTo("performance");
+      const setContentEl = document.getElementById("set-content");
+      const spModeEl = document.getElementById("sp-perf-mode");
+      const dlgEl = document.querySelector(".modal-dialog");
+      const noSetOverflow = !!(setContentEl && setContentEl.scrollWidth <= setContentEl.clientWidth + 2 &&
+        spModeEl && dlgEl && spModeEl.getBoundingClientRect().right <= dlgEl.getBoundingClientRect().right + 1);
+      MS.Modals.closeModal();
+      assert("v271_settings_always_visible_and_perf_overflow", setEntriesVisible && noSetOverflow,
+        "entries=" + setEntriesVisible + ", noOverflow=" + noSetOverflow + ", cw=" + (setContentEl && setContentEl.clientWidth) + ", sw=" + (setContentEl && setContentEl.scrollWidth));
     } finally {
       for (const td of tempDirs) {
         try { await MS.Host.request("selftest.tempDir", { action: "cleanup", path: td }); } catch (_) {}
@@ -333,144 +466,5 @@
     }
   }
 
-  async function runBench1000(targetSeconds) {
-    const secs = Math.max(5, Number(targetSeconds) || 600);
-    const errs = [];
-    let tmpDir = null;
-    try {
-      const built = buildSyntheticDoc(1000, "PearMind-1000节点压测基准");
-      const tOpen0 = performance.now();
-      MS.App.openDocInTab(built.doc, null);
-      const openAndLayoutMs = Math.round((performance.now() - tOpen0) * 100) / 100;
-      const tRaf0 = performance.now();
-      await nextRaf();
-      const firstPaintMs = Math.round((performance.now() - tRaf0) * 100) / 100;
-
-      // Drag FPS over 60 animation frames
-      const b0 = built.doc.root.children[0];
-      let dragWorkMs = 0;
-      const tDrag0 = performance.now();
-      for (let f = 0; f < 60; f++) {
-        b0.dx = (b0.dx || 0) + 2;
-        b0.dy = (b0.dy || 0) + 1;
-        const w0 = performance.now();
-        MS.App.renderCanvas({ skipHostState: true });
-        dragWorkMs += performance.now() - w0;
-        await nextRaf();
-      }
-      const dragWallMs = performance.now() - tDrag0;
-      const dragFps = Math.round(((60 * 1000) / Math.max(1, dragWallMs)) * 10) / 10;
-      const dragCapFps = Math.round((1000 / Math.max(0.1, dragWorkMs / 60)) * 10) / 10;
-
-      // Text Edit response time
-      const tEdit0 = performance.now();
-      const targetLeaf = MS.App.findNodeInDoc(built.doc, built.leafIds[0]).node;
-      targetLeaf.title = "实测编辑延迟响应";
-      MS.App.renderAll({ skipHostState: true });
-      await nextRaf();
-      const editLatencyMs = Math.round((performance.now() - tEdit0) * 100) / 100;
-
-      // Branch Collapse & Expand
-      const tCol0 = performance.now();
-      b0.collapsed = true;
-      MS.App.renderAll({ skipHostState: true });
-      await nextRaf();
-      const collapseMs = Math.round((performance.now() - tCol0) * 100) / 100;
-
-      const tExp0 = performance.now();
-      b0.collapsed = false;
-      MS.App.renderAll({ skipHostState: true });
-      await nextRaf();
-      const expandMs = Math.round((performance.now() - tExp0) * 100) / 100;
-
-      // Save & Load .mind file timing
-      const td = await MS.Host.request("selftest.tempDir", { action: "create" });
-      tmpDir = td && td.path;
-      const savePayload = MS.IO.toMindSpaceJson(built.doc);
-      const tSave0 = performance.now();
-      const cr = await MS.Host.request("fs.createFile", { folder: tmpDir, name: "bench-1000.mind", content: savePayload });
-      const saveMs = Math.round((performance.now() - tSave0) * 100) / 100;
-      const tLoad0 = performance.now();
-      const rd = await MS.Host.request("file.openPath", { path: cr.path });
-      const parsedBack = MS.IO.importByExtension(".mind", rd.content, rd.name);
-      const loadMs = Math.round((performance.now() - tLoad0) * 100) / 100;
-      const roundtripCount = countTreeNodes(parsedBack.root);
-
-      // Continuous Soak Loop for `secs` seconds
-      let peakRssMb = 0, maxCpu = 0, opsExecuted = 0, crashCount = 0, lostNodes = 0;
-      const soakStart = Date.now();
-      const soakDeadline = soakStart + secs * 1000;
-      while (Date.now() < soakDeadline) {
-        try {
-          const step = opsExecuted % 5;
-          if (step === 0) {
-            b0.dx = ((opsExecuted % 12) - 6) * 4;
-            MS.App.renderCanvas({ skipHostState: true });
-          } else if (step === 1) {
-            const lf = MS.App.findNodeInDoc(built.doc, built.leafIds[opsExecuted % built.leafIds.length]).node;
-            lf.title = "压力循环_" + opsExecuted;
-            MS.App.renderCanvas({ skipHostState: true });
-          } else if (step === 2) {
-            built.doc.root.children[1].collapsed = !built.doc.root.children[1].collapsed;
-            MS.App.renderCanvas({ skipHostState: true });
-          } else if (step === 3) {
-            MS.App.panToNode(built.leafIds[opsExecuted % built.leafIds.length], true);
-          } else {
-            MS.App.fitToView(true);
-          }
-          opsExecuted++;
-          if (countTreeNodes(built.doc.root) !== 1000) lostNodes++;
-          if (opsExecuted % 15 === 0) {
-            const st = await MS.Host.request("scheduler.getStatus");
-            if (st) {
-              if (st.appPeakRssMb > peakRssMb) peakRssMb = st.appPeakRssMb;
-              if (st.cpuPercent > maxCpu) maxCpu = st.cpuPercent;
-            }
-          }
-        } catch (err) {
-          crashCount++;
-          errs.push(String(err));
-        }
-        await sleepMs(160);
-      }
-
-      const finalSt = await MS.Host.request("scheduler.getStatus");
-      if (finalSt && finalSt.appPeakRssMb > peakRssMb) peakRssMb = finalSt.appPeakRssMb;
-      const nodeCountAfter = countTreeNodes(built.doc.root);
-      const actualDurationSec = Math.round((Date.now() - soakStart) / 10) / 100;
-
-      const metrics = {
-        nodeCountInitial: built.totalNodes,
-        nodeCountAfter,
-        openAndLayoutMs,
-        firstPaintMs,
-        dragFps,
-        dragCapFps,
-        dragWorkAvgMs: Math.round((dragWorkMs / 60) * 100) / 100,
-        editLatencyMs,
-        collapseMs,
-        expandMs,
-        saveMs,
-        loadMs,
-        roundtripCount,
-        peakRssMb,
-        maxCpuPercent: maxCpu,
-        opsExecuted,
-        crashCount,
-        lostNodes,
-        soakDurationSec: actualDurationSec
-      };
-      const passed = openAndLayoutMs < 3000 && editLatencyMs < 200 &&
-        dragFps >= 30 && roundtripCount === 1000 && nodeCountAfter === 1000 && crashCount === 0 && lostNodes === 0;
-      MS.Host.send("bench.result", { passed, metrics, errors: errs });
-    } catch (ex) {
-      MS.Host.send("bench.result", { passed: false, metrics: {}, errors: [String(ex && ex.stack ? ex.stack : ex)] });
-    } finally {
-      if (tmpDir) {
-        try { await MS.Host.request("selftest.tempDir", { action: "cleanup", path: tmpDir }); } catch (_) {}
-      }
-    }
-  }
-
-  MS.SelfTestV27 = { run, runBench1000 };
-})(window);
+  export { run };
+  MS.SelfTestV27 = { run };

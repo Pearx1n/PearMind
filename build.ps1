@@ -131,7 +131,13 @@ if (Test-Path $ObjDump) {
 }
 
 # 7. Pre-Package Checks + Installed Layout + Isolated Single-EXE Self-Tests
-Write-Host "[7/9] Enforcing JS <= 800 lines, excluding docs/, and running WebView2 end-to-end self-tests..."
+Write-Host "[7/9] Enforcing JS <= 800 lines, OpenDesign CSS compliance, excluding docs/其他, and running WebView2 self-tests..."
+if (-not (Test-Path (Join-Path $Root "DESIGN.md")) -or -not (Test-Path (Join-Path $Root "src\www\css\tokens.css"))) {
+    throw "Missing OpenDesign specification files: DESIGN.md or src\www\css\tokens.css"
+}
+if (-not (Test-Path (Join-Path $Root "src\www\js\vendor\purify.min.js"))) {
+    throw "Missing official DOMPurify vendor bundle: src\www\js\vendor\purify.min.js"
+}
 $OversizeJs = Get-ChildItem (Join-Path $Root "src\www\js\*.js") | ForEach-Object {
     $cnt = (Get-Content $_.FullName).Count
     if ($cnt -gt 800) { "$($_.Name)=$cnt" }
@@ -139,19 +145,37 @@ $OversizeJs = Get-ChildItem (Join-Path $Root "src\www\js\*.js") | ForEach-Object
 if ($OversizeJs) {
     throw "JS files exceed 800-line limit: $($OversizeJs -join ', ')"
 }
-Write-Host "  All frontend JS modules <= 800 lines check PASSED."
+Write-Host "  All authored frontend JS modules <= 800 lines check PASSED."
+
+$BadCss = Select-String -Path (Join-Path $Root "src\www\css\*.css") -Pattern "#2563[Ee][Bb]|rgba\(37,\s*99,\s*235|rgba\(15,\s*23,\s*42"
+if ($BadCss) {
+    $desc = ($BadCss | Select-Object -First 5 | ForEach-Object { "$($_.Filename):$($_.LineNumber)" }) -join ", "
+    throw "OpenDesign CSS compliance failed (legacy blue/navy hardcoded color found): $desc"
+}
+$BadJs = Select-String -Path (Join-Path $Root "src\www\js\*.js") -Pattern "ins-section|ins-title|trustedRawHtml"
+if ($BadJs) {
+    $desc = ($BadJs | Select-Object -First 5 | ForEach-Object { "$($_.Filename):$($_.LineNumber)" }) -join ", "
+    throw "Legacy class or trustedRawHtml bypass found in JS: $desc"
+}
+Write-Host "  OpenDesign CSS compliance & XSS gate PASSED."
 
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-foreach ($zp in @((Join-Path $BuildDir "runtime.zip"), (Join-Path $BuildDir "payload.zip"))) {
+foreach ($zp in @((Join-Path $BuildDir "runtime.zip"), (Join-Path $BuildDir "payload.zip"), $PortableZip)) {
     if (Test-Path $zp) {
         $arc = [System.IO.Compression.ZipFile]::OpenRead($zp)
-        $badEntries = $arc.Entries | Where-Object { $_.FullName -match '(^|/|\\)docs(/|\\|$)' }
+        $badEntries = $arc.Entries | Where-Object { $_.FullName -match '(^|/|\\)(docs|其他)(/|\\|$)' -or $_.FullName -match 'bench-1000|bench1000|perf-report' }
         $arc.Dispose()
-        if ($badEntries) { throw "Forbidden docs/ assets found in archive $zp" }
+        if ($badEntries) { throw "Forbidden docs/, 其他/, or bench test artifacts found in archive $zp" }
     }
 }
-if (Test-Path (Join-Path $DistDir "docs")) { throw "Forbidden docs/ directory found inside $DistDir" }
-Write-Host "  Bundle size hygiene (no docs/ or docs/images in dist or zips) PASSED."
+if ((Test-Path (Join-Path $DistDir "docs")) -or (Test-Path (Join-Path $DistDir "其他")) -or (Test-Path (Join-Path $AppOutDir "docs")) -or (Test-Path (Join-Path $AppOutDir "其他"))) {
+    throw "Forbidden docs/ or 其他/ directory found inside package output"
+}
+$BadBench = Select-String -Path (Join-Path $AppOutDir "www\js\*.js") -Pattern "bench-1000|bench1000|runBench1000|perf-report"
+if ($BadBench) {
+    throw "Forbidden bench-1000 code found inside packaged JS: $($BadBench[0].Filename):$($BadBench[0].LineNumber)"
+}
+Write-Host "  Bundle size & clean-package hygiene (no docs/, 其他/, or bench-1000 in dist or zips) PASSED."
 
 $ReportPath = Join-Path $BuildDir "selftest-report.json"
 if (Test-Path $ReportPath) { Remove-Item $ReportPath -Force }
@@ -269,7 +293,7 @@ if ($MaintProc.ExitCode -ne 0) {
 Write-Host "  Maintenance self-test PASSED (Detect -> Upgrade -> Repair -> Uninstall)."
 
 # Generate MD5 & SHA256 verification files
-$ArtifactsToHash = @($PortableExe, $SetupExe)
+$ArtifactsToHash = @($PortableExe, $SetupExe, $PortableZip)
 $Md5Lines = @("# PearMind v$Version Checksums (MD5 / SHA256)")
 foreach ($itemPath in $ArtifactsToHash) {
     $fn = Split-Path $itemPath -Leaf

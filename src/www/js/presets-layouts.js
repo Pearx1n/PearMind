@@ -1,9 +1,7 @@
 /* MindSpace for Windows 11 - 54 Built-in Layout Presets */
-(function (global) {
-  "use strict";
-  const MS = (global.MS = global.MS || {});
+const MS = (window.MS = window.MS || {});
 
-  const STRUCTURE_LABELS = {
+export const STRUCTURE_LABELS = {
     "mind-balanced": "双向脑图",
     "mind-right": "向右脑图",
     "mind-left": "向左脑图",
@@ -152,7 +150,7 @@
     const ls = p.lineStyle || "bezier";
     const sh = p.nodeShape || "rounded";
     const rsh = p.rootShape || "pill";
-    const cols = p.rainbow !== false ? ["#16A34A", "#0EA5E9", "#F59E0B", "#EC4899"] : ["#16A34A", "#16A34A", "#16A34A", "#16A34A"];
+    const cols = p.rainbow !== false ? ["#16A34A", "#65A30D", "#0D9488", "#64748B"] : ["#16A34A", "#16A34A", "#16A34A", "#16A34A"];
     let parts = [];
 
     if (st === "mind-balanced") {
@@ -261,15 +259,18 @@
     return '<svg class="layout-diagram-svg" viewBox="0 0 92 54" aria-hidden="true">' + parts.join("") + "</svg>";
   }
 
-  MS.LayoutPresets = {
-    STRUCTURE_LABELS: STRUCTURE_LABELS,
-    SHAPE_LABELS: SHAPE_LABELS,
-    LINE_LABELS: LINE_LABELS,
-    list: PRESETS,
-    renderPreviewSvg: renderPreviewSvg,
-    getById: function (id, customList) {
-      const all = customList ? PRESETS.concat(customList) : PRESETS;
-      return all.find(function (p) { return p.id === id; }) || PRESETS[0];
-    }
-  };
-})(window);
+export { PRESETS as list, renderPreviewSvg };
+
+export function getById(id, customList) {
+  const all = customList ? PRESETS.concat(customList) : PRESETS;
+  return all.find((p) => p.id === id) || PRESETS[0];
+}
+
+MS.LayoutPresets = {
+  STRUCTURE_LABELS,
+  SHAPE_LABELS,
+  LINE_LABELS,
+  list: PRESETS,
+  renderPreviewSvg,
+  getById
+};

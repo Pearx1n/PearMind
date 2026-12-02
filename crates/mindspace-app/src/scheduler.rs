@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -73,6 +74,7 @@ struct MetricsState {
 pub struct HardwareScheduler {
     queue: Arc<(Mutex<TaskQueueState>, Condvar)>,
     metrics: Arc<Mutex<MetricsState>>,
+    dragging: Arc<AtomicBool>,
 }
 
 fn filetime_to_u64(ft: FILETIME) -> u64 {
@@ -189,6 +191,7 @@ impl HardwareScheduler {
                 log_path: Some(log_path),
                 notify_hwnd: notify_hwnd.0 as isize,
             })),
+            dragging: Arc::new(AtomicBool::new(false)),
         };
 
         sched.append_log(&format!(
@@ -198,6 +201,10 @@ impl HardwareScheduler {
         sched.reconcile_workers();
         sched.spawn_sampler();
         sched
+    }
+
+    pub fn set_dragging(&self, is_dragging: bool) {
+        self.dragging.store(is_dragging, Ordering::Relaxed);
     }
 
     pub fn spawn_task<F: FnOnce() + Send + 'static>(&self, f: F) {
@@ -337,34 +344,45 @@ impl HardwareScheduler {
         for _ in 0..need_spawn {
             let q_arc = self.queue.clone();
             let m_arc = self.metrics.clone();
-            thread::spawn(move || {
-                let mut cur_below = false;
-                loop {
-                    let task_opt = {
-                        let (lock, cvar) = &*q_arc;
-                        let mut st = lock.lock().unwrap();
-                        while st.tasks.is_empty() && !st.shutting_down && st.active_workers <= st.target_workers {
-                            st = cvar.wait(st).unwrap();
-                        }
-                        if st.shutting_down || (st.tasks.is_empty() && st.active_workers > st.target_workers) {
-                            st.active_workers = st.active_workers.saturating_sub(1);
-                            m_arc.lock().unwrap().active_workers = st.active_workers;
-                            return;
-                        }
-                        if st.priority_below != cur_below {
-                            cur_below = st.priority_below;
-                            unsafe {
-                                let prio = if cur_below { THREAD_PRIORITY_BELOW_NORMAL } else { THREAD_PRIORITY_NORMAL };
-                                let _ = SetThreadPriority(GetCurrentThread(), prio);
+            let spawned = thread::Builder::new()
+                .name("pearmind-worker".into())
+                .spawn(move || {
+                    let mut cur_below = false;
+                    loop {
+                        let task_opt = {
+                            let (lock, cvar) = &*q_arc;
+                            let mut st = lock.lock().unwrap();
+                            while st.tasks.is_empty() && !st.shutting_down && st.active_workers <= st.target_workers {
+                                st = cvar.wait(st).unwrap();
                             }
+                            if st.shutting_down || (st.tasks.is_empty() && st.active_workers > st.target_workers) {
+                                st.active_workers = st.active_workers.saturating_sub(1);
+                                let aw = st.active_workers;
+                                drop(st);
+                                m_arc.lock().unwrap().active_workers = aw;
+                                return;
+                            }
+                            if st.priority_below != cur_below {
+                                cur_below = st.priority_below;
+                                unsafe {
+                                    let prio = if cur_below { THREAD_PRIORITY_BELOW_NORMAL } else { THREAD_PRIORITY_NORMAL };
+                                    let _ = SetThreadPriority(GetCurrentThread(), prio);
+                                }
+                            }
+                            st.tasks.pop_front()
+                        };
+                        if let Some(task) = task_opt {
+                            task();
                         }
-                        st.tasks.pop_front()
-                    };
-                    if let Some(task) = task_opt {
-                        task();
                     }
+                });
+            if let Err(e) = spawned {
+                {
+                    let mut q = self.queue.0.lock().unwrap();
+                    q.active_workers = q.active_workers.saturating_sub(1);
                 }
-            });
+                self.append_log(&format!("[Scheduler] worker spawn failed: {}", e));
+            }
         }
         let aw = self.queue.0.lock().unwrap().active_workers;
         self.metrics.lock().unwrap().active_workers = aw;
@@ -446,29 +464,33 @@ impl HardwareScheduler {
                     if peak_mb > m.app_peak_rss_mb {
                         m.app_peak_rss_mb = peak_mb;
                     }
-                    let old_w = m.target_workers;
-                    let old_deg = m.degraded;
-                    let (new_w, new_deg, below) = compute_policy(m.mode, m.logical_cores, cpu, mem_pct, old_deg);
-                    m.target_workers = new_w;
-                    m.degraded = new_deg;
-                    {
-                        let mut q = sched.queue.0.lock().unwrap();
-                        q.target_workers = new_w;
-                        q.priority_below = below;
-                        sched.queue.1.notify_all();
-                    }
-                    if new_w != old_w || new_deg != old_deg {
-                        Some(format!(
-                            "[Scheduler] auto mode={} cpu={:.1}% mem={:.0}% workers={}->{} degraded={}",
-                            m.mode.as_str(),
-                            cpu,
-                            mem_pct,
-                            old_w,
-                            new_w,
-                            new_deg
-                        ))
-                    } else {
+                    if sched.dragging.load(Ordering::Relaxed) {
                         None
+                    } else {
+                        let old_w = m.target_workers;
+                        let old_deg = m.degraded;
+                        let (new_w, new_deg, below) = compute_policy(m.mode, m.logical_cores, cpu, mem_pct, old_deg);
+                        m.target_workers = new_w;
+                        m.degraded = new_deg;
+                        {
+                            let mut q = sched.queue.0.lock().unwrap();
+                            q.target_workers = new_w;
+                            q.priority_below = below;
+                            sched.queue.1.notify_all();
+                        }
+                        if new_w != old_w || new_deg != old_deg {
+                            Some(format!(
+                                "[Scheduler] auto mode={} cpu={:.1}% mem={:.0}% workers={}->{} degraded={}",
+                                m.mode.as_str(),
+                                cpu,
+                                mem_pct,
+                                old_w,
+                                new_w,
+                                new_deg
+                            ))
+                        } else {
+                            None
+                        }
                     }
                 };
                 if let Some(log_line) = transition_log {

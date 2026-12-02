@@ -26,8 +26,9 @@ use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{
     FileOpenDialog, FileSaveDialog, FOLDERID_Documents, FOLDERID_LocalAppData,
     FOLDERID_RoamingAppData, IFileOpenDialog, IFileSaveDialog, KNOWN_FOLDER_FLAG,
-    SHGetKnownFolderPath, ShellExecuteW, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM,
-    FOS_OVERWRITEPROMPT, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
+    SHFileOperationW, SHGetKnownFolderPath, ShellExecuteW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION,
+    FOF_NOERRORUI, FOF_SILENT, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT,
+    FOS_PICKFOLDERS, FO_DELETE, SHFILEOPSTRUCTW, SIGDN_FILESYSPATH,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -440,6 +441,33 @@ pub fn reveal_in_explorer(path: &Path) {
     };
     unsafe {
         let _ = ShellExecuteW(None, w!("open"), w!("explorer.exe"), &HSTRING::from(arg), None, SW_SHOWNORMAL);
+    }
+}
+
+pub fn delete_file_to_recycle_bin(path: &Path) -> Result<(), String> {
+    if !path.exists() {
+        return Err("文件不存在".to_string());
+    }
+    let abs = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let raw = abs.to_string_lossy();
+    let trimmed = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
+    let mut wide: Vec<u16> = trimmed.encode_utf16().collect();
+    wide.push(0);
+    wide.push(0);
+    let mut op = SHFILEOPSTRUCTW {
+        hwnd: HWND::default(),
+        wFunc: FO_DELETE,
+        pFrom: PCWSTR(wide.as_ptr()),
+        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT).0 as u16,
+        ..Default::default()
+    };
+    let rc = unsafe { SHFileOperationW(&mut op) };
+    if rc == 0 && !op.fAnyOperationsAborted.as_bool() {
+        Ok(())
+    } else if !path.exists() {
+        Ok(())
+    } else {
+        Err(format!("移至回收站失败 (code={})", rc))
     }
 }
 

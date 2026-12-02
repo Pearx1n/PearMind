@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>PearMind v2.7.1 · OpenDesign 梨想清风组件规范预览</title>
+  <link rel="stylesheet" href="../src/www/css/tokens.css" />
+  <link rel="stylesheet" href="../src/www/css/styles.css" />
+  <style>
+    body { overflow: auto; user-select: text; padding: 28px; }
+    .pv-wrap { max-width: 1040px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+    .pv-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .pv-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+    .pv-card { padding: 18px; border-radius: var(--ms-r-md); background: var(--ms-surface); border: 1px solid var(--ms-border); box-shadow: var(--ms-shadow-sm); }
+    .pv-card h3 { margin: 0 0 12px; font-size: 14px; font-weight: 700; }
+    .pv-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  </style>
+</head>
+<body>
+  <div class="pv-wrap">
+    <div class="pv-top">
+      <div>
+        <h1 style="margin:0;font-size:20px;">梨想 PearMind · OpenDesign 设计规范静态预览</h1>
+        <p style="margin:4px 0 0;color:var(--ms-text-muted);">Porcelain / Mint / Hairline 视觉契约 · 90% 瓷白画布 / 8% 薄荷发丝 / 2% 焦点绿</p>
+      </div>
+      <button type="button" class="primary-btn" id="pv-toggle-theme">切换 明亮 / 暗夜 模式</button>
+    </div>
+
+    <div class="pv-grid">
+      <div class="pv-card">
+        <h3>1. 五类统一按钮契约（36px / 28px）</h3>
+        <div class="pv-row">
+          <button type="button" class="primary-btn">开始安装</button>
+          <button type="button" class="secondary-btn">高级设置</button>
+          <button type="button" class="danger-btn">移至回收站</button>
+          <button type="button" class="chip-btn active">高亮芯片</button>
+          <button type="button" class="chip-btn">默认芯片</button>
+          <button type="button" class="icon-btn-sm">+ 图标按钮</button>
+        </div>
+      </div>
+
+      <div class="pv-card">
+        <h3>2. 下拉选择、输入框与滑动条</h3>
+        <div class="pv-row" style="margin-bottom:10px;">
+          <select class="ctrl-select" style="flex:1;">
+            <option>梨想清风 · 均衡调度</option>
+            <option>性能模式（千节点优化）</option>
+          </select>
+          <input type="text" class="ctrl-input" value="输入要查找的内容" style="flex:1;" />
+        </div>
+        <div class="font-range-row" style="margin:0;">
+          <span class="ins-label">字号</span>
+          <input type="range" class="ms-range" min="11" max="36" value="16" style="flex:1;" />
+          <strong>16px</strong>
+        </div>
+      </div>
+
+      <div class="pv-card">
+        <h3>3. 6 色「梨想清风」默认克制色板</h3>
+        <div class="pv-row">
+          <button class="swatch active" style="background:#163020;" title="#163020 深绿"></button>
+          <button class="swatch" style="background:#16A34A;" title="#16A34A 薄荷绿"></button>
+          <button class="swatch" style="background:#84CC16;" title="#84CC16 青柠"></button>
+          <button class="swatch" style="background:#86EFAC;" title="#86EFAC 浅薄荷"></button>
+          <button class="swatch" style="background:#64748B;" title="#64748B 暖灰"></button>
+          <button class="swatch" style="background:#FFFFFF;" title="#FFFFFF 瓷白"></button>
+        </div>
+      </div>
+
+      <div class="pv-card">
+        <h3>4. 节点上方浮动控制条（磨砂瓷白胶囊）</h3>
+        <div class="node-floating-bar open" style="position:relative;display:inline-flex;">
+          <div class="fb-group">
+            <button type="button" class="fb-font-capsule"><span class="fb-font-name">微软雅黑</span><span>▾</span></button>
+            <button type="button" class="fb-btn">−</button>
+            <span class="fb-fsize-val">14</span>
+            <button type="button" class="fb-btn">+</button>
+          </div>
+          <div class="fb-group">
+            <button type="button" class="fb-btn"><span class="fb-color-dot-preview" style="background:#16A34A;"></span></button>
+            <button type="button" class="fb-btn">曲线 ▾</button>
+          </div>
+          <div class="fb-group">
+            <button type="button" class="fb-btn">复制</button>
+            <button type="button" class="fb-btn danger">删除</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script>
+    document.getElementById("pv-toggle-theme").onclick = function () {
+      document.body.classList.toggle("theme-dark");
+    };
+  </script>
+</body>
+</html>

@@ -1,7 +1,10 @@
-/* Core Modals: Stickers, LaTeX, Draw, Links, Notes, Export, AI, Templates, Recent, Icons, Unsaved Guard & Shortcuts */
+/* Core Modals: Unified Porcelain Modals, Official DOMPurify Sanitization, In-App Prompt/Confirm & Tool Pickers */
 import { el } from "./state.js";
+import { svgIcon } from "./icons-svg.js";
 
 const MS = (window.MS = window.MS || {});
+
+let modalKeyHandler = null;
 
 export function escHtml(s) {
   return String(s == null ? "" : s)
@@ -12,7 +15,10 @@ export function escHtml(s) {
     .replace(/'/g, "&#39;");
 }
 
-function cleanHtml(html) {
+function cleanModalHtml(html) {
+  if (MS.Sanitize && MS.Sanitize.sanitizeModalHtml) {
+    return MS.Sanitize.sanitizeModalHtml(html);
+  }
   return MS.Sanitize ? MS.Sanitize.sanitizeHtml(html) : html;
 }
 
@@ -20,20 +26,32 @@ export function closeModal() {
   el("modal-backdrop").classList.remove("open");
   const dlg = el("modal-dialog");
   if (dlg) dlg.classList.remove("wide");
+  const body = el("modal-body");
+  if (body) body.classList.remove("no-pad");
+  if (modalKeyHandler) {
+    window.removeEventListener("keydown", modalKeyHandler, true);
+    modalKeyHandler = null;
+  }
 }
 
 export function openModal(title, bodyHtml, buttons, opts) {
+  if (modalKeyHandler) {
+    window.removeEventListener("keydown", modalKeyHandler, true);
+    modalKeyHandler = null;
+  }
   el("modal-title").textContent = title;
   const dlg = el("modal-dialog");
   if (dlg) dlg.classList.toggle("wide", !!(opts && opts.wide));
   const body = el("modal-body");
-  body.innerHTML = (opts && opts.trustedRawHtml) ? bodyHtml : cleanHtml(bodyHtml);
+  body.classList.toggle("no-pad", !!(opts && opts.noPad));
+  body.innerHTML = cleanModalHtml(bodyHtml);
+
   const footer = el("modal-footer");
   footer.innerHTML = "";
   (buttons || []).forEach((btn) => {
     const b = document.createElement("button");
-    b.className = btn.primary ? "primary-btn" : (btn.danger ? "secondary-btn" : "secondary-btn");
-    if (btn.danger) b.style.color = "var(--ms-danger)";
+    b.type = "button";
+    b.className = btn.primary ? "primary-btn" : (btn.danger ? "danger-btn" : "secondary-btn");
     b.textContent = btn.label;
     b.onclick = () => {
       if (btn.onClick) btn.onClick(body, closeModal);
@@ -41,8 +59,108 @@ export function openModal(title, bodyHtml, buttons, opts) {
     };
     footer.appendChild(b);
   });
+
+  if (opts && (typeof opts.onEnter === "function" || typeof opts.onEscape === "function")) {
+    modalKeyHandler = (e) => {
+      if (!el("modal-backdrop").classList.contains("open")) return;
+      if (e.key === "Enter" && typeof opts.onEnter === "function") {
+        const tag = document.activeElement && document.activeElement.tagName;
+        if (tag !== "TEXTAREA") {
+          e.preventDefault();
+          e.stopPropagation();
+          opts.onEnter(body, closeModal);
+        }
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        if (typeof opts.onEscape === "function") opts.onEscape(body, closeModal);
+        else closeModal();
+      }
+    };
+    window.addEventListener("keydown", modalKeyHandler, true);
+  }
+
   el("modal-backdrop").classList.add("open");
   return body;
+}
+
+export function openInputModal(title, label, defaultValue, opts) {
+  const o = opts || {};
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (val) => {
+      if (settled) return;
+      settled = true;
+      closeModal();
+      resolve(val);
+    };
+    const body = openModal(
+      title,
+      '<div class="field-row" style="margin-bottom:6px;"><label>' + escHtml(label) + '</label></div>' +
+      '<input type="text" id="pm-inapp-input" class="ctrl-input" style="width:100%;" value="' + escHtml(defaultValue || "") + '" placeholder="' + escHtml(o.placeholder || "") + '" />' +
+      '<div class="form-error-msg" id="pm-inapp-err"></div>',
+      [
+        { label: "取消", onClick: () => finish(null) },
+        {
+          label: o.confirmLabel || "确定",
+          primary: true,
+          autoClose: false,
+          onClick: () => submit()
+        }
+      ],
+      {
+        onEnter: () => submit(),
+        onEscape: () => finish(null)
+      }
+    );
+    const inp = body.querySelector("#pm-inapp-input");
+    const errEl = body.querySelector("#pm-inapp-err");
+    function submit() {
+      const val = String((inp && inp.value) || "").trim();
+      if (typeof o.validate === "function") {
+        const err = o.validate(val);
+        if (err) {
+          if (errEl) errEl.textContent = err;
+          if (inp) inp.focus();
+          return;
+        }
+      }
+      finish(val);
+    }
+    setTimeout(() => {
+      if (inp) { inp.focus(); inp.select(); }
+    }, 20);
+  });
+}
+
+export function openConfirmModal(title, message, opts) {
+  const o = opts || {};
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (ok) => {
+      if (settled) return;
+      settled = true;
+      closeModal();
+      resolve(ok);
+    };
+    openModal(
+      title,
+      '<div style="font-size:13.5px;line-height:1.6;color:var(--ms-text);">' + escHtml(message) + '</div>',
+      [
+        { label: o.cancelLabel || "取消", onClick: () => finish(false) },
+        {
+          label: o.confirmLabel || "确定",
+          primary: !o.danger,
+          danger: !!o.danger,
+          onClick: () => finish(true)
+        }
+      ],
+      {
+        onEnter: () => finish(true),
+        onEscape: () => finish(false)
+      }
+    );
+  });
 }
 
 export function openUnsavedConfirmModal(docTitle) {
@@ -54,40 +172,36 @@ export function openUnsavedConfirmModal(docTitle) {
       closeModal();
       resolve(choice);
     };
-    el("modal-title").textContent = "未保存的更改";
-    const dlg = el("modal-dialog");
-    if (dlg) dlg.classList.remove("wide");
-    const body = el("modal-body");
-    body.innerHTML = "";
-    const p = document.createElement("div");
-    p.style.cssText = "font-size:13.5px;line-height:1.6;color:var(--ms-text);";
-    p.textContent = "导图「" + (docTitle || "未命名导图") + "」有尚未保存的修改，离开前是否保存？";
-    body.appendChild(p);
+    openModal(
+      "未保存的更改",
+      '<div style="font-size:13.5px;line-height:1.6;color:var(--ms-text);">导图「' + escHtml(docTitle || "未命名导图") + '」有尚未保存的修改，离开前是否保存？</div>',
+      [],
+      { onEscape: () => finish("cancel") }
+    );
     const footer = el("modal-footer");
     footer.innerHTML = "";
     [
       { id: "unsaved-cancel", label: "取消", cls: "secondary-btn", val: "cancel" },
-      { id: "unsaved-discard", label: "不保存", cls: "secondary-btn", val: "discard", danger: true },
+      { id: "unsaved-discard", label: "不保存", cls: "danger-btn", val: "discard" },
       { id: "unsaved-save", label: "保存", cls: "primary-btn", val: "save" }
     ].forEach((b) => {
       const btn = document.createElement("button");
+      btn.type = "button";
       btn.id = b.id;
       btn.className = b.cls;
-      if (b.danger) btn.style.color = "var(--ms-danger)";
       btn.textContent = b.label;
       btn.onclick = () => finish(b.val);
       footer.appendChild(btn);
     });
-    el("modal-backdrop").classList.add("open");
   });
 }
 
 export function openShortcutsModal(shortcuts, labels) {
-  const rows = Object.keys(labels).map((k) => {
+  const rows = Object.keys(labels || {}).map((k) => {
     const combo = (shortcuts && shortcuts[k]) || "未绑定";
     return '<div class="field-row"><span>' + escHtml(labels[k]) + '</span><span class="ctx-kbd" style="font-size:12px;">' + escHtml(combo) + "</span></div>";
   }).join("");
-  openModal("⌨️ 梨想 PearMind 快捷键一览 (Ctrl+/)",
+  openModal("梨想 PearMind 快捷键一览 (Ctrl+/)",
     '<div style="max-height:56vh;overflow-y:auto;">' + rows + "</div>",
     [{ label: "知道了", primary: true }]
   );
@@ -102,12 +216,11 @@ export function openStickerModal(node, onToggleSticker, onClearStickers) {
   const body = openModal("贴纸库（内置 " + MS.Stickers.list.length + " 款矢量贴纸）",
     '<div style="display:flex;gap:8px;margin-bottom:10px;align-items:center;">' +
       '<input type="text" id="stk-search" class="ctrl-input" style="flex:1" placeholder="搜索贴纸名称..." />' +
-      '<button class="secondary-btn" id="stk-clear">清空本节点贴纸</button>' +
+      '<button type="button" class="secondary-btn" id="stk-clear">清空本节点贴纸</button>' +
     '</div>' +
     '<div class="preset-filter" id="stk-cats"></div>' +
     '<div class="sticker-grid" id="stk-grid"></div>',
-    [{ label: "完成", primary: true }],
-    { trustedRawHtml: true }
+    [{ label: "完成", primary: true }]
   );
 
   function renderGrid() {
@@ -115,6 +228,7 @@ export function openStickerModal(node, onToggleSticker, onClearStickers) {
     catEl.innerHTML = "";
     cats.forEach((c) => {
       const b = document.createElement("button");
+      b.type = "button";
       b.className = "chip-btn" + (c === activeCat ? " active" : "");
       b.textContent = c;
       b.onclick = () => { activeCat = c; renderGrid(); };
@@ -128,8 +242,7 @@ export function openStickerModal(node, onToggleSticker, onClearStickers) {
         const item = document.createElement("div");
         item.className = "sticker-item";
         if (has) item.style.borderColor = "var(--ms-accent)";
-        const safeSvg = MS.Sanitize ? MS.Sanitize.sanitizeSvg(s.svg) : s.svg;
-        item.innerHTML = safeSvg;
+        item.innerHTML = MS.Sanitize ? MS.Sanitize.sanitizeSvg(s.svg) : s.svg;
         const sp = document.createElement("span");
         sp.textContent = s.name;
         item.appendChild(sp);
@@ -160,19 +273,19 @@ export function openLatexModal(node, onSave) {
       { label: "移除公式", onClick: () => onSave("") },
       { label: "取消" },
       { label: "保存公式", primary: true, onClick: (b) => onSave(b.querySelector("#lx-input").value.trim()) }
-    ],
-    { trustedRawHtml: true }
+    ]
   );
   const input = body.querySelector("#lx-input");
   const prev = body.querySelector("#lx-preview");
   function updatePrev() {
     const val = input.value.trim();
-    prev.innerHTML = val ? cleanHtml(MS.Latex.renderHtml(val)) : '<span style="color:var(--ms-text-muted)">输入 LaTeX 代码即可预览</span>';
+    prev.innerHTML = val ? (MS.Sanitize ? MS.Sanitize.sanitizeHtml(MS.Latex.renderHtml(val)) : MS.Latex.renderHtml(val)) : '<span style="color:var(--ms-text-muted)">输入 LaTeX 代码即可预览</span>';
   }
   input.oninput = updatePrev;
   const snipsEl = body.querySelector("#lx-snips");
   snippets.forEach((sn) => {
     const b = document.createElement("button");
+    b.type = "button";
     b.className = "chip-btn";
     b.textContent = sn.label;
     b.onclick = () => { input.value = sn.tex; updatePrev(); };
@@ -184,19 +297,18 @@ export function openLatexModal(node, onSave) {
 export function openDrawModal(node, onSave) {
   const body = openModal("手绘涂鸦板（支持鼠标与触控笔压感）",
     '<div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap;">' +
-      '<label>画笔颜色 <input type="color" id="dw-color" value="#2563EB" /></label>' +
-      '<label>粗细 <input type="range" id="dw-size" min="1" max="14" value="3" /></label>' +
-      '<button class="chip-btn" id="dw-eraser">橡皮擦</button>' +
-      '<button class="chip-btn" id="dw-undo">撤销一笔</button>' +
-      '<button class="chip-btn" id="dw-clear">清空画板</button>' +
+      '<label class="color-well-label"><input type="color" id="dw-color" value="#16A34A" /><span>画笔颜色</span></label>' +
+      '<label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;"><span>粗细</span><input type="range" id="dw-size" class="ms-range" style="width:110px;" min="1" max="14" value="3" /></label>' +
+      '<button type="button" class="chip-btn" id="dw-eraser">橡皮擦</button>' +
+      '<button type="button" class="chip-btn" id="dw-undo">撤销一笔</button>' +
+      '<button type="button" class="chip-btn" id="dw-clear">清空画板</button>' +
     '</div>' +
     '<div class="draw-canvas-wrap"><canvas id="dw-canvas" width="580" height="300" style="width:100%;height:300px;display:block;"></canvas></div>',
     [
       { label: "清除节点绘图", onClick: () => onSave(null) },
       { label: "取消" },
       { label: "插入节点", primary: true, onClick: (b) => onSave({ dataUrl: b.querySelector("#dw-canvas").toDataURL("image/png"), width: 150, height: 78 }) }
-    ],
-    { trustedRawHtml: true }
+    ]
   );
   const canvas = body.querySelector("#dw-canvas");
   const ctx = canvas.getContext("2d");
@@ -248,8 +360,7 @@ export function openLinkModal(node, doc, onSave) {
       { label: "移除链接", onClick: () => onSave("") },
       { label: "取消" },
       { label: "保存链接", primary: true, onClick: (b) => onSave(MS.Sanitize ? MS.Sanitize.sanitizeUrl(b.querySelector("#lnk-url").value.trim()) : b.querySelector("#lnk-url").value.trim()) }
-    ],
-    { trustedRawHtml: true }
+    ]
   );
   const urlInput = body.querySelector("#lnk-url");
   function renderNodeList(q) {
@@ -276,8 +387,7 @@ export function openNoteModal(node, onSave) {
       { label: "清空备注", onClick: () => onSave("") },
       { label: "取消" },
       { label: "保存", primary: true, onClick: (b) => onSave(b.querySelector("#nt-text").value) }
-    ],
-    { trustedRawHtml: true }
+    ]
   );
 }
 
@@ -294,7 +404,7 @@ export function openExportModal(doc, onExport) {
     { fmt: "mm", title: "FreeMind (.mm)", desc: "经典跨平台思维导图 XML 格式" },
     { fmt: "txt", title: "纯文本大纲 (.txt)", desc: "缩进式纯文本结构" }
   ];
-  const body = openModal("导出思维导图 — " + (doc.title || doc.root.title), '<div class="template-grid" id="exp-grid"></div>', [{ label: "关闭" }], { trustedRawHtml: true });
+  const body = openModal("导出思维导图 — " + (doc.title || doc.root.title), '<div class="template-grid" id="exp-grid"></div>', [{ label: "关闭" }]);
   const grid = body.querySelector("#exp-grid");
   formats.forEach((f) => {
     const card = document.createElement("div");
@@ -312,23 +422,22 @@ export function openAiModal(doc, selectedNode, settings, handlers) {
     openModal("AI 智能助手已关闭", "<p>您已在系统设置中全局关闭 AI 助手。如需使用，请先在「设置」中开启。</p>", [
       { label: "去开启", primary: true, onClick: () => handlers.openSettings() },
       { label: "取消" }
-    ], { trustedRawHtml: true });
+    ]);
     return;
   }
   const hasRemote = !!(settings.aiApiKey && settings.aiEndpoint);
   const badge = hasRemote
-    ? '<span style="color:#10B981;font-size:12px;">● 已连接自定义大模型接口 (' + escHtml(settings.aiModel || "default") + ")</span>"
+    ? '<span style="color:var(--ms-accent);font-size:12px;">● 已连接自定义大模型接口 (' + escHtml(settings.aiModel || "default") + ")</span>"
     : '<span style="color:var(--ms-accent);font-size:12px;">● 当前使用内置离线智能引擎</span>';
   const nodeTitle = selectedNode ? selectedNode.title : doc.root.title;
-  const body = openModal("✨ AI 智能助手",
+  const body = openModal("AI 智能助手",
     '<div style="margin-bottom:10px;">' + badge + "</div>" +
-    '<div class="preset-filter"><button class="chip-btn active" data-aitab="expand">分支扩展</button><button class="chip-btn" data-aitab="text2map">长文转导图</button><button class="chip-btn" data-aitab="rewrite">文案润色</button></div>' +
-    '<div id="ai-panel-expand"><div class="field-row"><label>目标节点：<strong>' + escHtml(nodeTitle) + '</strong></label></div><div class="field-row"><label>扩展维度</label><select id="ai-expand-mode" class="ctrl-select"><option value="comprehensive">综合多维拆解</option><option value="5w2h">5W2H</option><option value="swot">SWOT</option></select></div><button class="primary-btn" id="ai-run-expand">立即扩展子节点</button></div>' +
-    '<div id="ai-panel-text2map" style="display:none;"><textarea id="ai-long-text" class="ctrl-textarea" style="min-height:150px;" placeholder="粘贴长文或提纲..."></textarea><div style="margin-top:8px;"><button class="primary-btn" id="ai-run-text2map">生成新思维导图</button></div></div>' +
-    '<div id="ai-panel-rewrite" style="display:none;"><div class="field-row"><label>当前文本</label><input type="text" id="ai-rw-src" class="ctrl-input" style="flex:1" value="' + escHtml(nodeTitle) + '"/></div><div class="field-row"><label>风格</label><select id="ai-rw-style" class="ctrl-select"><option value="concise">精简干练</option><option value="action">行动导向</option><option value="professional">商务专业</option></select></div><button class="primary-btn" id="ai-run-rewrite">润色替换</button></div>' +
+    '<div class="preset-filter"><button type="button" class="chip-btn active" data-aitab="expand">分支扩展</button><button type="button" class="chip-btn" data-aitab="text2map">长文转导图</button><button type="button" class="chip-btn" data-aitab="rewrite">文案润色</button></div>' +
+    '<div id="ai-panel-expand"><div class="field-row"><label>目标节点：<strong>' + escHtml(nodeTitle) + '</strong></label></div><div class="field-row"><label>扩展维度</label><select id="ai-expand-mode" class="ctrl-select"><option value="comprehensive">综合多维拆解</option><option value="5w2h">5W2H</option><option value="swot">SWOT</option></select></div><button type="button" class="primary-btn" id="ai-run-expand">立即扩展子节点</button></div>' +
+    '<div id="ai-panel-text2map" style="display:none;"><textarea id="ai-long-text" class="ctrl-textarea" style="min-height:150px;" placeholder="粘贴长文或提纲..."></textarea><div style="margin-top:8px;"><button type="button" class="primary-btn" id="ai-run-text2map">生成新思维导图</button></div></div>' +
+    '<div id="ai-panel-rewrite" style="display:none;"><div class="field-row"><label>当前文本</label><input type="text" id="ai-rw-src" class="ctrl-input" style="flex:1" value="' + escHtml(nodeTitle) + '"/></div><div class="field-row"><label>风格</label><select id="ai-rw-style" class="ctrl-select"><option value="concise">精简干练</option><option value="action">行动导向</option><option value="professional">商务专业</option></select></div><button type="button" class="primary-btn" id="ai-run-rewrite">润色替换</button></div>' +
     '<div id="ai-status" style="margin-top:10px;font-size:12px;color:var(--ms-accent);"></div>',
-    [{ label: "关闭" }],
-    { trustedRawHtml: true }
+    [{ label: "关闭" }]
   );
   body.querySelectorAll("[data-aitab]").forEach((t) => {
     t.onclick = () => {
@@ -357,7 +466,7 @@ export function openAiModal(doc, selectedNode, settings, handlers) {
 }
 
 export function openTemplatesModal(onSelect) {
-  const body = openModal("精选思维导图模板库", '<div class="template-grid" id="tpl-grid"></div>', [{ label: "取消" }], { trustedRawHtml: true });
+  const body = openModal("精选思维导图模板库", '<div class="template-grid" id="tpl-grid"></div>', [{ label: "取消" }]);
   const grid = body.querySelector("#tpl-grid");
   MS.Templates.forEach((tpl) => {
     const card = document.createElement("div");
@@ -371,7 +480,7 @@ export function openTemplatesModal(onSelect) {
 }
 
 export function openRecentModal(recentFiles, onOpenPath) {
-  const body = openModal("最近打开的文件", '<div id="rec-list"></div>', [{ label: "关闭" }], { trustedRawHtml: true });
+  const body = openModal("最近打开的文件", '<div id="rec-list"></div>', [{ label: "关闭" }]);
   const list = body.querySelector("#rec-list");
   if (!recentFiles || !recentFiles.length) {
     const empty = document.createElement("p"); empty.style.color = "var(--ms-text-muted)"; empty.textContent = "暂无最近打开的文档记录。";
@@ -397,20 +506,19 @@ export function openNodeIconModal(currentLeadIcon, onSelectIcon, onDisableIcon) 
   const body = openModal("节点前置图标库（" + MS.NodeIcons.list.length + " 款）",
     '<div style="display:flex;gap:8px;margin-bottom:10px;align-items:center;flex-wrap:wrap;">' +
       '<input type="text" id="li-search" class="ctrl-input" style="flex:1;min-width:160px;" placeholder="搜索图标名称..." />' +
-      '<label style="display:inline-flex;align-items:center;gap:4px;font-size:12px;">颜色 <input type="color" id="li-color" value="' + escHtml(customColor || "#2563EB") + '" /></label>' +
-      '<button class="chip-btn' + (!customColor ? " active" : "") + '" id="li-auto-color">跟随分支色</button>' +
+      '<label class="color-well-label"><input type="color" id="li-color" value="' + escHtml(customColor || "#16A34A") + '" /><span>图标颜色</span></label>' +
+      '<button type="button" class="chip-btn' + (!customColor ? " active" : "") + '" id="li-auto-color">跟随分支色</button>' +
     '</div><div class="preset-filter" id="li-cats"></div><div class="sticker-grid" id="li-grid"></div>',
     [
       { label: "关闭前置图标", onClick: () => { if (onDisableIcon) onDisableIcon(); } },
       { label: "启用并应用", primary: true, onClick: () => { if (onSelectIcon) onSelectIcon(chosenId, customColor); } }
-    ],
-    { trustedRawHtml: true }
+    ]
   );
   const autoBtn = body.querySelector("#li-auto-color");
   function renderGrid() {
     const catEl = body.querySelector("#li-cats"); catEl.innerHTML = "";
     cats.forEach((c) => {
-      const b = document.createElement("button"); b.className = "chip-btn" + (c === activeCat ? " active" : ""); b.textContent = c;
+      const b = document.createElement("button"); b.type = "button"; b.className = "chip-btn" + (c === activeCat ? " active" : ""); b.textContent = c;
       b.onclick = () => { activeCat = c; renderGrid(); }; catEl.appendChild(b);
     });
     const grid = body.querySelector("#li-grid"); grid.innerHTML = "";
@@ -432,8 +540,11 @@ export function openNodeIconModal(currentLeadIcon, onSelectIcon, onDisableIcon) 
   renderGrid();
 }
 
+export const _unusedSvgRef = svgIcon;
+
 MS.Modals = Object.assign(MS.Modals || {}, {
-  openModal, closeModal, openUnsavedConfirmModal, openShortcutsModal,
+  openModal, closeModal, openInputModal, openConfirmModal,
+  openUnsavedConfirmModal, openShortcutsModal,
   openStickerModal, openLatexModal, openDrawModal, openLinkModal,
   openNoteModal, openExportModal, openAiModal, openTemplatesModal,
   openRecentModal, openNodeIconModal

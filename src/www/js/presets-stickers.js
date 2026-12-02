@@ -1,9 +1,7 @@
 /* MindSpace 122 Built-in Vector Stickers & 8 Starter Templates */
-(function (global) {
-  "use strict";
-  const MS = (global.MS = global.MS || {});
+const MS = (window.MS = window.MS || {});
 
-  function badge(id, name, cat, text, bg, fg) {
+function badge(id, name, cat, text, bg, fg) {
     return {
       id: id,
       name: name,
@@ -484,11 +482,13 @@
     }
   ];
 
-  MS.Stickers = {
-    list: STICKERS,
-    byId: function (id) {
-      return STICKERS.find(function (s) { return s.id === id; }) || null;
-    }
-  };
-  MS.Templates = TEMPLATES;
-})(window);
+export const Stickers = {
+  list: STICKERS,
+  byId(id) {
+    return STICKERS.find((s) => s.id === id) || null;
+  }
+};
+export const Templates = TEMPLATES;
+
+MS.Stickers = Stickers;
+MS.Templates = Templates;

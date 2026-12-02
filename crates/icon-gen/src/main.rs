@@ -20,12 +20,20 @@ fn main() {
 
     let sizes = [16u32, 32, 48, 64, 128, 256];
     let mut frames: Vec<Vec<u8>> = Vec::with_capacity(sizes.len());
+    let mut rgba_256: Option<Vec<u8>> = None;
     for &size in &sizes {
         let rgba = render_icon_rgba(size, 4, false);
         frames.push(encode_png(size, size, &rgba));
+        if size == 256 {
+            rgba_256 = Some(rgba);
+        }
     }
 
     write_ico(ico_path, &sizes, &frames);
+    if let Some(ref raw256) = rgba_256 {
+        let logo_rgba_path = Path::new(ico_path).with_file_name("installer-logo-256.rgba");
+        fs::write(&logo_rgba_path, raw256).expect("write installer-logo-256.rgba");
+    }
 
     // High-clarity 512x512 in-app logo
     let rgba_512 = render_icon_rgba(512, 4, false);

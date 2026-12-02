@@ -1,9 +1,7 @@
 /* MindSpace Offline LaTeX Math Renderer */
-(function (global) {
-  "use strict";
-  const MS = (global.MS = global.MS || {});
+const MS = (window.MS = window.MS || {});
 
-  const SYMBOLS = {
+const SYMBOLS = {
     alpha: "\u03B1", beta: "\u03B2", gamma: "\u03B3", delta: "\u03B4", epsilon: "\u03B5",
     varepsilon: "\u03B5", zeta: "\u03B6", eta: "\u03B7", theta: "\u03B8", iota: "\u03B9",
     kappa: "\u03BA", lambda: "\u03BB", mu: "\u03BC", nu: "\u03BD", xi: "\u03BE",
@@ -215,8 +213,7 @@
     return { width: w, height: h };
   }
 
-  MS.Latex = {
-    renderHtml: renderHtml,
-    measureApproxSize: measureApproxSize
-  };
-})(window);
+export { renderHtml, measureApproxSize };
+export const Latex = { renderHtml, measureApproxSize };
+
+MS.Latex = Latex;

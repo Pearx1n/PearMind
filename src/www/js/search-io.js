@@ -1,13 +1,14 @@
-/* Omnibox Search (Nodes + Settings), File/Visio I/O, Silent Auto-Save, Export Spinner & Dual-Map Compare */
+/* Omnibox Search (No-Yank Input + Undoable Expand), Async Export, Silent Auto-Save & 50/50 Dual-Canvas Split */
 import {
-  el, state, hooks, activeEntry, activeDoc, syncSelection, setSelection,
-  recordUndo, resolveSvgPaint, svgEl, getShapePath, showToast
+  el, state, hooks, activeEntry, activeDoc, setSelection,
+  recordUndo, svgEl, getShapePath, showToast
 } from "./state.js";
-import { closeModal, openUnsavedConfirmModal, openExportModal, escHtml } from "./modals-core.js";
+import { openUnsavedConfirmModal, openExportModal, escHtml } from "./modals-core.js";
 import { openVisioViewerModal } from "./modals-settings.js";
-import { renderCanvas, panToNode, fitToView } from "./renderer.js";
+import { renderCanvas, panToNode } from "./renderer.js";
 import { showFloatingBarForSelection } from "./floating-bar.js";
 import { refreshFileSidebar } from "./file-sidebar.js";
+import { svgIcon } from "./icons-svg.js";
 
 const MS = (window.MS = window.MS || {});
 
@@ -70,7 +71,7 @@ export function runSearch(query) {
 
   const cntEl = el("search-count");
   const listEl = el("search-results-list");
-  if (cntEl) cntEl.textContent = state.searchMatches.length ? ("1 / " + state.searchMatches.length) : "0 / 0";
+  if (cntEl) cntEl.textContent = state.searchMatches.length ? ("0 / " + state.searchMatches.length) : "0 / 0";
   if (listEl) {
     listEl.innerHTML = "";
     const showList = q && (state.searchMatches.length > 0 || state.settingSearchMatches.length > 0);
@@ -78,7 +79,7 @@ export function runSearch(query) {
     state.searchMatches.slice(0, 12).forEach((m, i) => {
       const row = document.createElement("div");
       row.className = "search-res-item" + (i === 0 ? " active" : "");
-      row.innerHTML = '<span>🌿 ' + escHtml(m.title) + '</span><span class="search-res-badge">节点定位</span>';
+      row.innerHTML = '<span style="display:inline-flex;align-items:center;gap:6px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + svgIcon("node", 13) + '<span>' + escHtml(m.title) + '</span></span><span class="search-res-badge">节点定位</span>';
       row.onclick = () => jumpSearch(i);
       listEl.appendChild(row);
     });
@@ -86,7 +87,7 @@ export function runSearch(query) {
       const row = document.createElement("div");
       row.className = "search-res-item";
       row.setAttribute("data-setting-idx", String(idx));
-      row.innerHTML = '<span>⚙️ ' + escHtml(s.title) + '</span><span class="search-res-badge">设置直达</span>';
+      row.innerHTML = '<span style="display:inline-flex;align-items:center;gap:6px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + svgIcon("settings", 13) + '<span>' + escHtml(s.title) + '</span></span><span class="search-res-badge">设置直达</span>';
       row.onclick = () => {
         closeSearchBar();
         if (hooks.openSettingsModalTo) hooks.openSettingsModalTo(s.tab, s.ctrlId);
@@ -95,8 +96,8 @@ export function runSearch(query) {
     });
   }
 
-  if (state.searchMatches.length) jumpSearch(0);
-  else {
+  // Highlight first match softly without yanking viewport on every keystroke (F-7)
+  if (!state.searchMatches.length) {
     state.searchHighlightId = null;
     renderCanvas({ skipHostState: true });
   }
@@ -117,17 +118,20 @@ export function jumpSearch(idx) {
   const doc = activeDoc();
   let expanded = false;
   if (doc) {
-    const ancestors = (MS.App && MS.App.state) ? (function findAnc(n, target, arr) {
+    const ancestors = (function findAnc(n, target, arr) {
       if (n.id === target) return arr;
       for (const c of (n.children || [])) {
         const res = findAnc(c, target, arr.concat([n]));
         if (res) return res;
       }
       return null;
-    })(doc.root, hit.id, []) : null;
-    (ancestors || []).forEach((a) => {
-      if (a.collapsed) { a.collapsed = false; expanded = true; }
-    });
+    })(doc.root, hit.id, []);
+    const collapsedAncs = (ancestors || []).filter((a) => !!a.collapsed);
+    if (collapsedAncs.length) {
+      recordUndo("搜索展开折叠分支");
+      collapsedAncs.forEach((a) => { a.collapsed = false; });
+      expanded = true;
+    }
   }
   state.searchHighlightId = hit.id;
   setSelection([hit.id], hit.id);
@@ -191,17 +195,21 @@ export async function openDocumentByPath(path) {
 }
 
 export async function openDocumentDialog() {
-  const res = await MS.Host.request("file.open");
-  if (!res || res.canceled) return;
-  if (res.isVisio || /\.(vsdx|vdx)$/i.test(res.name || "")) {
-    openVisioViewer(res.visioData || res);
-    return;
-  }
-  const doc = MS.IO.importByExtension(res.ext || ".mind", res.content, res.name);
-  if (doc && hooks.openDocInTab) {
-    hooks.openDocInTab(doc, res.path);
-    if (Array.isArray(res.recentFiles)) state.recentFiles = res.recentFiles;
-    refreshFileSidebar();
+  try {
+    const res = await MS.Host.request("file.open");
+    if (!res || res.canceled) return;
+    if (res.isVisio || /\.(vsdx|vdx)$/i.test(res.name || "")) {
+      openVisioViewer(res.visioData || res);
+      return;
+    }
+    const doc = MS.IO.importByExtension(res.ext || ".mind", res.content, res.name);
+    if (doc && hooks.openDocInTab) {
+      hooks.openDocInTab(doc, res.path);
+      if (Array.isArray(res.recentFiles)) state.recentFiles = res.recentFiles;
+      refreshFileSidebar();
+    }
+  } catch (err) {
+    showToast("打开文件失败：" + (err.message || err));
   }
 }
 
@@ -262,36 +270,53 @@ export async function exportDocument(fmt) {
   if (!doc) return;
   const pill = el("export-progress-pill");
   const pillTxt = el("export-progress-text");
-  if (pill && pillTxt) {
-    pillTxt.textContent = "正在准备导出 " + String(fmt || "").toUpperCase() + "...";
-    pill.classList.add("open");
-  }
+  const setStage = (txt) => {
+    if (pill && pillTxt) {
+      pillTxt.textContent = txt;
+      pill.classList.add("open");
+    }
+  };
+  setStage("正在准备导出 " + String(fmt || "").toUpperCase() + "...");
   try {
     await nextFrame();
     const layout = hooks.lastLayout || MS.LayoutEngine.computeLayout(doc, state.settings.customLayouts, state.settings.customPalettes);
     const title = (doc.root.title || doc.title || "PearMind").replace(/[\\/:*?"<>|]/g, "_");
-    if (fmt === "pdf") {
+    if (fmt === "pdf" || fmt === "pdf-portrait") {
+      setStage("正在排版矢量 PDF...");
       const stage = el("print-stage");
       stage.innerHTML = MS.IO.buildStandaloneSvg(el("mindmap-svg"), layout.bounds, doc.customBackground || layout.palette.bg);
-      if (pill) pill.classList.remove("open");
-      window.print();
+      await nextFrame();
+      const res = await MS.Host.request("file.export", {
+        format: "pdf",
+        suggestedName: title,
+        landscape: fmt !== "pdf-portrait"
+      });
+      stage.innerHTML = "";
+      if (res && !res.canceled) showToast("已导出高清矢量 PDF 文档");
       return;
     }
     if (fmt === "vsdx") {
+      setStage("正在打包 Visio (.vsdx) 结构...");
+      await nextFrame();
       const entries = MS.Visio.buildVsdxEntries(doc, layout);
       const res = await MS.Host.request("file.export", { format: "vsdx", suggestedName: title, entries });
       if (res && !res.canceled) showToast("已导出 Visio (.vsdx) 文件");
       return;
     }
     if (fmt === "png" || fmt === "jpg") {
+      setStage("正在离线光栅化 " + fmt.toUpperCase() + " 图像...");
+      await nextFrame();
       const bg = doc.customBackground || layout.palette.bg;
       const svgMarkup = MS.IO.buildStandaloneSvg(el("mindmap-svg"), layout.bounds, bg);
       const mime = fmt === "jpg" ? "image/jpeg" : "image/png";
       const dataUrl = await MS.IO.svgToRasterDataUrl(svgMarkup, layout.bounds.width + 64, layout.bounds.height + 64, mime, bg);
+      setStage("正在写入本地文件...");
       const res = await MS.Host.request("file.export", { format: fmt, suggestedName: title, dataUrl });
       if (res && !res.canceled) showToast("已导出 " + fmt.toUpperCase() + " 高清图");
       return;
     }
+    setStage("正在转换 " + String(fmt || "").toUpperCase() + " 大纲...");
+    await nextFrame();
     const contentMap = {
       svg: MS.IO.buildStandaloneSvg(el("mindmap-svg"), layout.bounds, doc.customBackground || layout.palette.bg),
       md: MS.IO.toMarkdown(doc),
@@ -308,7 +333,7 @@ export async function exportDocument(fmt) {
   }
 }
 
-// Dual-Map Side-by-Side Compare View
+// Dual-Canvas 50/50 Side-by-Side Split Editing
 const cmpView = { panX: 24, panY: 24, zoom: 0.72, docIdx: 0 };
 
 function applyCompareTransform() {
@@ -318,20 +343,26 @@ function applyCompareTransform() {
 
 export function renderComparePane() {
   const pane = el("compare-pane");
+  const ws = el("main-workspace");
+  const mainStage = el("canvas-stage");
   if (!pane) return;
   pane.classList.toggle("open", !!state.compareOpen);
+  if (ws) ws.classList.toggle("compare-swap", !!state.compareOpen && state.compareSide === "left");
+  if (mainStage) mainStage.classList.toggle("split-active", !!state.compareOpen);
   const cmpBtn = el("btn-compare");
   if (cmpBtn) cmpBtn.classList.toggle("active", !!state.compareOpen);
   if (!state.compareOpen || !state.docs.length) return;
 
   const sel = el("compare-doc-select");
+  if (cmpView.docIdx >= state.docs.length || cmpView.docIdx < 0) cmpView.docIdx = 0;
+  state.compareDocIdx = cmpView.docIdx;
   if (sel) {
     sel.innerHTML = "";
     state.docs.forEach((d, idx) => {
-      const opt = new Option((idx + 1) + ". " + (d.doc.root.title || d.doc.title || "导图"), String(idx), false, idx === cmpView.docIdx);
+      const suffix = idx === state.activeDocIdx ? " [当前编辑]" : "";
+      const opt = new Option((idx + 1) + ". " + (d.doc.root.title || d.doc.title || "导图") + suffix, String(idx), false, idx === cmpView.docIdx);
       sel.appendChild(opt);
     });
-    if (cmpView.docIdx >= state.docs.length) cmpView.docIdx = 0;
   }
   const entry = state.docs[cmpView.docIdx] || state.docs[0];
   const cmpSvg = el("compare-svg");
@@ -346,7 +377,7 @@ export function renderComparePane() {
     if (!e.hidden && e.d) frag.appendChild(svgEl("path", { d: e.taperedPath || e.d, fill: e.taperedPath ? e.color : "none", stroke: e.taperedPath ? "none" : e.color, "stroke-width": e.strokeWidth }));
   });
   layout.nodes.forEach((info) => {
-    const g = svgEl("g", { transform: "translate(" + info.x + "," + info.y + ")" });
+    const g = svgEl("g", { "data-cmp-node-id": info.id, transform: "translate(" + info.x + "," + info.y + ")", style: "cursor:pointer;" });
     const st = info.node.style || {};
     const fill = st.fill || (info.depth === 0 ? layout.palette.rootFill : layout.palette.nodeFill);
     const stroke = st.border || (info.depth === 0 ? layout.palette.rootFill : info.branchColor);
@@ -376,8 +407,10 @@ function fitCompareView(layout) {
 
 export function toggleComparePane(force) {
   state.compareOpen = typeof force === "boolean" ? force : !state.compareOpen;
-  if (state.compareOpen && state.docs.length > 1) {
-    cmpView.docIdx = state.activeDocIdx === 0 ? 1 : 0;
+  if (state.compareOpen) {
+    cmpView.docIdx = state.docs.length > 1 ? (state.activeDocIdx === 0 ? 1 : 0) : 0;
+  } else {
+    state.compareSide = "right";
   }
   renderComparePane();
 }
@@ -388,11 +421,40 @@ export function setupCompareStage() {
   if (sel) sel.onchange = (e) => { cmpView.docIdx = Number(e.target.value) || 0; renderComparePane(); };
   if (el("btn-compare-close")) el("btn-compare-close").onclick = () => toggleComparePane(false);
   if (el("btn-compare-fit")) el("btn-compare-fit").onclick = () => renderComparePane();
+  if (el("btn-compare-activate")) {
+    el("btn-compare-activate").onclick = () => {
+      if (hooks.activateDocFromSplit) hooks.activateDocFromSplit(cmpView.docIdx, null);
+    };
+  }
   if (!st) return;
-  let dragging = false, sx = 0, sy = 0, ox = 0, oy = 0;
-  st.onpointerdown = (e) => { dragging = true; sx = e.clientX; sy = e.clientY; ox = cmpView.panX; oy = cmpView.panY; };
-  window.addEventListener("pointermove", (e) => { if (!dragging) return; cmpView.panX = ox + e.clientX - sx; cmpView.panY = oy + e.clientY - sy; applyCompareTransform(); });
-  window.addEventListener("pointerup", () => { dragging = false; });
+  let dragging = false, moved = false, sx = 0, sy = 0, ox = 0, oy = 0, downNodeId = null;
+  st.onpointerdown = (e) => {
+    dragging = true; moved = false;
+    sx = e.clientX; sy = e.clientY; ox = cmpView.panX; oy = cmpView.panY;
+    const ng = e.target.closest("[data-cmp-node-id]");
+    downNodeId = ng ? ng.getAttribute("data-cmp-node-id") : null;
+  };
+  window.addEventListener("pointermove", (e) => {
+    if (!dragging) return;
+    if (Math.hypot(e.clientX - sx, e.clientY - sy) > 5) {
+      moved = true;
+      st.classList.add("panning");
+    }
+    if (moved) {
+      cmpView.panX = ox + e.clientX - sx;
+      cmpView.panY = oy + e.clientY - sy;
+      applyCompareTransform();
+    }
+  });
+  window.addEventListener("pointerup", () => {
+    if (!dragging) return;
+    dragging = false;
+    st.classList.remove("panning");
+    if (!moved && state.compareOpen && hooks.activateDocFromSplit) {
+      hooks.activateDocFromSplit(cmpView.docIdx, downNodeId);
+    }
+    downNodeId = null;
+  });
   st.onwheel = (e) => {
     e.preventDefault();
     cmpView.zoom = Math.max(0.15, Math.min(2.8, e.deltaY < 0 ? cmpView.zoom * 1.12 : cmpView.zoom / 1.12));
@@ -407,8 +469,8 @@ export function updatePerfBadge() {
   const modeLabel = sc.mode === "performance" ? "性能" : (sc.mode === "powersave" ? "省电" : "均衡");
   badge.classList.toggle("degraded", !!sc.effectiveDegraded);
   if (sc.effectiveDegraded) {
-    badge.textContent = "🔥 高载省流 · CPU " + Math.round(sc.cpuPercent || 0) + "% (" + (sc.activeWorkers || 1) + "核)";
+    badge.textContent = "高载省流 · CPU " + Math.round(sc.cpuPercent || 0) + "% (" + (sc.activeWorkers || 1) + "核)";
   } else {
-    badge.textContent = "⚡ " + modeLabel + " · " + (sc.activeWorkers || sc.logicalCores || 4) + "线程 · CPU " + Math.round(sc.cpuPercent || 0) + "%";
+    badge.textContent = modeLabel + " · " + (sc.activeWorkers || sc.logicalCores || 4) + "线程 · CPU " + Math.round(sc.cpuPercent || 0) + "%";
   }
 }

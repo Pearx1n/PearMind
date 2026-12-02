@@ -1,7 +1,8 @@
 /* MindSpace Bi-directional Outline Editor */
-(function (global) {
-  "use strict";
-  const MS = (global.MS = global.MS || {});
+import { sanitizeSvg } from "./sanitize.js";
+import { svgIcon } from "./icons-svg.js";
+
+const MS = (window.MS = window.MS || {});
 
   function flattenOutline(node, depth, parent, branchColor, palette, list) {
     list.push({ node: node, depth: depth, parent: parent, color: branchColor });
@@ -32,7 +33,7 @@
       const toggle = document.createElement("button");
       toggle.className = "outline-toggle";
       const hasChildren = n.children && n.children.length > 0;
-      toggle.textContent = hasChildren ? (n.collapsed ? "▶" : "▼") : "";
+      toggle.innerHTML = hasChildren ? svgIcon(n.collapsed ? "chevronRight" : "chevronDown", 13) : "";
       toggle.style.visibility = hasChildren ? "visible" : "hidden";
       toggle.onclick = function (e) {
         e.stopPropagation();
@@ -61,7 +62,7 @@
         iconWrap.style.display = "inline-flex";
         iconWrap.style.alignItems = "center";
         const rawSvg = MS.NodeIcons.toHtmlSvg(n.leadIcon.id, 14, n.leadIcon.color || item.color);
-        iconWrap.innerHTML = MS.Sanitize ? MS.Sanitize.sanitizeSvg(rawSvg) : rawSvg;
+        iconWrap.innerHTML = sanitizeSvg(rawSvg);
         row.appendChild(iconWrap);
       }
 
@@ -122,7 +123,7 @@
     });
   }
 
-  MS.OutlineView = {
-    render: renderOutline
-  };
-})(window);
+export { renderOutline };
+export const OutlineView = { render: renderOutline };
+
+MS.OutlineView = OutlineView;

@@ -36,6 +36,7 @@ pub const WM_APP_CLOSE_NOW: u32 = WM_APP + 12;
 pub const WM_APP_ENTER_RECOVERY: u32 = WM_APP + 13;
 pub const WM_APP_RETRY_WEBVIEW: u32 = WM_APP + 14;
 pub const TIMER_SELFTEST: usize = 9001;
+pub const TIMER_FORCE_CLOSE: usize = 9002;
 
 type CreateEnvWithOptionsFn = unsafe extern "system" fn(
     browser_executable_folder: PCWSTR,
@@ -50,7 +51,6 @@ pub struct HostState {
     pub www_dir: PathBuf,
     pub startup_file: Option<PathBuf>,
     pub selftest_report: Option<PathBuf>,
-    pub bench_report: Option<(PathBuf, u64)>,
     pub wv2_recovery_report: Option<PathBuf>,
     pub job_hold_file: Option<PathBuf>,
     pub simulate_wv2_failure: bool,
@@ -63,6 +63,7 @@ pub struct HostState {
     pub controller: Option<ICoreWebView2Controller>,
     pub webview: Option<ICoreWebView2>,
     pub is_dirty: bool,
+    pub sys_dark: bool,
     pub force_close: bool,
     pub close_after_save: bool,
     pub exit_code: i32,
@@ -71,7 +72,6 @@ pub struct HostState {
 impl HostState {
     pub fn is_headless(&self) -> bool {
         self.selftest_report.is_some()
-            || self.bench_report.is_some()
             || self.wv2_recovery_report.is_some()
             || self.job_hold_file.is_some()
     }
@@ -155,14 +155,13 @@ fn post_worker_reply(hwnd_val: isize, req_id: String, ok: bool, data: Value, err
 }
 
 pub fn init_webview(state_rc: Rc<RefCell<HostState>>) {
-    let (hwnd, runtime_dir, www_dir, is_selftest, is_bench, is_ephemeral_wv2, sim_fail) = {
+    let (hwnd, runtime_dir, www_dir, is_selftest, is_ephemeral_wv2, sim_fail) = {
         let st = state_rc.borrow();
         (
             st.hwnd,
             st.runtime_dir.clone(),
             st.www_dir.clone(),
             st.selftest_report.is_some(),
-            st.bench_report.is_some(),
             st.is_headless() && st.job_hold_file.is_none(),
             st.simulate_wv2_failure,
         )
@@ -329,9 +328,7 @@ pub fn init_webview(state_rc: Rc<RefCell<HostState>>) {
                 }));
                 let _ = wv.add_NewWindowRequested(&nw_handler, &mut token);
 
-                let url = if is_bench {
-                    "https://app.pearmind.local/index.html?bench1000=1"
-                } else if is_selftest {
+                let url = if is_selftest {
                     "https://app.pearmind.local/index.html?selftest=1"
                 } else {
                     "https://app.pearmind.local/index.html"
@@ -412,7 +409,6 @@ fn handle_web_message(state_rc: &Rc<RefCell<HostState>>, raw_json: &str) {
                 default_folder,
                 sched_status,
                 is_selftest,
-                bench_secs,
                 recov_rp,
                 recov_shown,
                 job_hold,
@@ -431,7 +427,6 @@ fn handle_web_message(state_rc: &Rc<RefCell<HostState>>, raw_json: &str) {
                 let default_folder = st.paths.default_docs_dir.to_string_lossy().to_string();
                 let sched_status = st.scheduler.status_json();
                 let is_st = st.selftest_report.is_some();
-                let b_secs = st.bench_report.as_ref().map(|(_, s)| *s).unwrap_or(0);
                 (
                     settings,
                     recent,
@@ -442,7 +437,6 @@ fn handle_web_message(state_rc: &Rc<RefCell<HostState>>, raw_json: &str) {
                     default_folder,
                     sched_status,
                     is_st,
-                    b_secs,
                     st.wv2_recovery_report.clone(),
                     st.recovery_shown,
                     st.job_hold_file.clone(),
@@ -467,7 +461,6 @@ fn handle_web_message(state_rc: &Rc<RefCell<HostState>>, raw_json: &str) {
                     "defaultMindFolder": default_folder,
                     "schedulerStatus": sched_status,
                     "selfTestMode": is_selftest,
-                    "benchSeconds": bench_secs,
                     "startupFile": startup
                 }),
                 None,
@@ -563,6 +556,12 @@ fn handle_web_message(state_rc: &Rc<RefCell<HostState>>, raw_json: &str) {
             st.scheduler.set_simulated_cpu(cpu);
             st.reply(&req_id, true, st.scheduler.status_json(), None);
         }
+        "scheduler.setDragging" => {
+            let dragging = payload.get("dragging").and_then(|v| v.as_bool()).unwrap_or(false);
+            let st = state_rc.borrow();
+            st.scheduler.set_dragging(dragging);
+            st.reply(&req_id, true, json!({ "dragging": dragging }), None);
+        }
 
         "fs.pickFolder" => {
             let hwnd = state_rc.borrow().hwnd;
@@ -619,9 +618,9 @@ fn handle_web_message(state_rc: &Rc<RefCell<HostState>>, raw_json: &str) {
 
         "fs.deleteFile" => {
             let p = payload.get("path").and_then(|v| v.as_str()).unwrap_or("");
-            match fs::remove_file(p) {
-                Ok(_) => state_rc.borrow().reply(&req_id, true, json!({ "deleted": p }), None),
-                Err(e) => state_rc.borrow().reply(&req_id, false, Value::Null, Some(&e.to_string())),
+            match bridge::delete_file_to_recycle_bin(Path::new(p)) {
+                Ok(_) => state_rc.borrow().reply(&req_id, true, json!({ "deleted": p, "recycleBin": true }), None),
+                Err(e) => state_rc.borrow().reply(&req_id, false, Value::Null, Some(&e)),
             }
         }
 
@@ -691,6 +690,7 @@ fn handle_web_message(state_rc: &Rc<RefCell<HostState>>, raw_json: &str) {
                 st.hwnd
             };
             unsafe {
+                let _ = KillTimer(Some(hwnd), TIMER_FORCE_CLOSE);
                 let _ = PostMessageW(Some(hwnd), WM_APP_CLOSE_NOW, WPARAM(0), LPARAM(0));
             }
         }
@@ -1030,34 +1030,6 @@ fn handle_web_message(state_rc: &Rc<RefCell<HostState>>, raw_json: &str) {
             match res {
                 Ok(v) => state_rc.borrow().reply(&req_id, true, v, None),
                 Err(e) => state_rc.borrow().reply(&req_id, false, Value::Null, Some(&e)),
-            }
-        }
-
-        "bench.result" => {
-            let passed = payload.get("passed").and_then(|v| v.as_bool()).unwrap_or(false);
-            let (hwnd, bench_path, sched_status) = {
-                let mut st = state_rc.borrow_mut();
-                st.exit_code = if passed { 0 } else { 1 };
-                (st.hwnd, st.bench_report.as_ref().map(|(p, _)| p.clone()), st.scheduler.status_json())
-            };
-            unsafe {
-                let _ = KillTimer(Some(hwnd), TIMER_SELFTEST);
-            }
-            if let Some(bp) = bench_path {
-                if let Some(p) = bp.parent() {
-                    let _ = fs::create_dir_all(p);
-                }
-                let mut full = payload.clone();
-                full["schedulerStatus"] = sched_status;
-                let _ = fs::write(&bp, serde_json::to_string_pretty(&full).unwrap_or_default().as_bytes());
-            }
-            unsafe {
-                let _ = PostMessageW(
-                    Some(hwnd),
-                    WM_APP_SELFTEST_DONE,
-                    WPARAM(if passed { 0 } else { 1 }),
-                    LPARAM(0),
-                );
             }
         }
 

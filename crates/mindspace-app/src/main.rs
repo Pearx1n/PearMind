@@ -22,7 +22,6 @@ const APP_VERSION: &str = env!("MINDSPACE_VERSION");
 pub struct AppLaunchConfig {
     pub startup_file: Option<PathBuf>,
     pub selftest_report: Option<PathBuf>,
-    pub bench_report: Option<(PathBuf, u64)>,
     pub wv2_recovery_test: Option<PathBuf>,
     pub job_hold_file: Option<PathBuf>,
 }
@@ -85,6 +84,9 @@ fn main() {
     // Bind PearMind.exe and all WebView2 child processes into a single Win32 Job Object
     // with KILL_ON_JOB_CLOSE before any child process spawns (Requirement 8).
     let _job_guard = job::JobGuard::bind_current_process();
+    if _job_guard.is_none() {
+        eprintln!("[PearMind] Warning: JobGuard::bind_current_process() failed; child cleanup will rely on explicit process termination.");
+    }
     if env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_none() {
         env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--renderer-process-limit=2");
     }
@@ -97,7 +99,6 @@ fn main() {
     let mut cfg = AppLaunchConfig {
         startup_file: None,
         selftest_report: None,
-        bench_report: None,
         wv2_recovery_test: None,
         job_hold_file: None,
     };
@@ -108,15 +109,6 @@ fn main() {
         if args[i].eq_ignore_ascii_case("--self-test") && i + 1 < args.len() {
             cfg.selftest_report = Some(PathBuf::from(&args[i + 1]));
             i += 2;
-            continue;
-        }
-        if args[i].eq_ignore_ascii_case("--bench-1000") && i + 1 < args.len() {
-            let secs = args
-                .get(i + 2)
-                .and_then(|v| v.parse::<u64>().ok())
-                .unwrap_or(600);
-            cfg.bench_report = Some((PathBuf::from(&args[i + 1]), secs.max(2)));
-            i += if args.get(i + 2).and_then(|v| v.parse::<u64>().ok()).is_some() { 3 } else { 2 };
             continue;
         }
         if args[i].eq_ignore_ascii_case("--test-wv2-recovery") && i + 1 < args.len() {

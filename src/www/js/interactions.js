@@ -1,13 +1,14 @@
 /* Canvas Interactions: Shape-Adaptive Centered Inline Edit, Fast Drag, Context Menu & Keyboard */
 import {
-  el, state, hooks, activeDoc, findNodeInDoc, findNodeAndParent, isDescendant,
-  syncSelection, setSelection, getSelectedNodes, getTopLevelSelectedIds,
-  recordUndo, undo, redo, applySettingsToDom, persistSettings, setToolMode, showToast
+  el, state, hooks, Host, activeDoc, activeEntry, findNodeInDoc, findNodeAndParent,
+  isDescendant, setSelection, getTopLevelSelectedIds, recordUndo, undo, redo,
+  applySettingsToDom, setToolMode, showToast
 } from "./state.js";
 import { openModal, closeModal, openShortcutsModal } from "./modals-core.js";
 import { openCommandPasteModal } from "./command-paste.js";
-import { renderCanvas, applyViewportTransform, panToNode, fitToView } from "./renderer.js";
-import { hideFloatingBar, showFloatingBarForSelection, updateFloatingBar } from "./floating-bar.js";
+import { renderCanvas, renderMinimap, applyViewportTransform, panToNode, fitToView } from "./renderer.js";
+import { hideFloatingBar, showFloatingBarForSelection, updateFloatingBar, closeFloatingPopovers } from "./floating-bar.js";
+import { svgIcon } from "./icons-svg.js";
 import {
   selectNode, addChildNode, addSiblingNode, removeNodeById, deleteNode, indentNode, outdentNode,
   moveSiblingNode, toggleCollapseNode, toggleTaskDone, toggleTaskOnNode,
@@ -49,27 +50,29 @@ export function beginInlineEdit(nodeId, selectAllText) {
   const nid = nodeId || state.selectedId || doc.root.id;
   const found = findNodeInDoc(doc, nid);
   if (!found) return;
-  const layout = hooks.lastLayout;
-  const info = layout && layout.nodeMap && layout.nodeMap[nid];
+
+  let layout = hooks.lastLayout;
+  let info = layout && layout.nodeMap && layout.nodeMap[nid];
+  if (!info && MS.LayoutEngine) {
+    layout = MS.LayoutEngine.computeLayout(doc, state.settings.customLayouts, state.settings.customPalettes);
+    hooks.lastLayout = layout;
+    info = layout && layout.nodeMap && layout.nodeMap[nid];
+  }
   const shell = el("inline-editor-shell");
   const inp = el("inline-editor");
-  if (!shell || !inp) return;
+  if (!shell || !inp || !info) return;
+
+  closeFloatingPopovers();
   state.editingNodeId = nid;
-  if (!info) {
-    shell.style.display = "flex";
-    inp.value = found.node.title || "";
-    inp.focus();
-    return;
-  }
   const st = found.node.style || {};
-  const pal = (layout && layout.palette) || MS.PalettePresets.getById(doc.paletteId, state.customPalettes);
+  const pal = (layout && layout.palette) || MS.PalettePresets.getById(doc.paletteId, state.settings.customPalettes);
   const w = Math.max(96, info.w * state.zoom);
   const h = Math.max(32, info.h * state.zoom);
   const left = state.panX + info.x * state.zoom;
   const top = state.panY + info.y * state.zoom;
   const rawFill = st.fill || (info.depth === 0 ? pal.rootFill : pal.nodeFill);
   const fillCol = String(rawFill || "#FFFFFF").indexOf("linear-gradient") >= 0 ? rawFill : (rawFill === "transparent" ? "#FFFFFF" : rawFill);
-  const txtCol = st.textColor || (info.depth === 0 ? pal.rootText : pal.nodeText) || "#0F172A";
+  const txtCol = st.textColor || (info.depth === 0 ? pal.rootText : pal.nodeText) || "#163020";
   const fontSize = Math.max(11, Math.min(38, (info.m ? info.m.fontSize : 14) * state.zoom));
 
   shell.style.display = "flex";
@@ -77,18 +80,25 @@ export function beginInlineEdit(nodeId, selectAllText) {
   shell.style.top = top.toFixed(1) + "px";
   shell.style.width = w.toFixed(1) + "px";
   shell.style.minHeight = h.toFixed(1) + "px";
+  shell.style.height = "auto";
   shell.style.background = fillCol;
   shell.style.borderRadius = info.shape === "pill" ? "999px" : (info.shape === "sharp" ? "4px" : "12px");
-  shell.style.borderColor = "#16A34A";
+  shell.style.borderColor = "var(--ms-accent)";
+  shell._centerY = top + h / 2;
+  shell._baseH = h;
 
   inp.style.color = txtCol;
   inp.style.fontSize = fontSize.toFixed(1) + "px";
-  inp.style.fontFamily = MS.Fonts ? MS.Fonts.resolveCssFamily(st.fontFamily || "") : "inherit";
+  inp.style.fontFamily = MS.Fonts ? MS.Fonts.resolveCssFamily(st.fontFamily || doc.defaultFontFamily || "") : "inherit";
   inp.style.fontWeight = (st.bold || info.depth === 0) ? "700" : "500";
+  inp.style.fontStyle = st.italic ? "italic" : "normal";
   inp.style.textAlign = "center";
   inp.value = found.node.title || "";
   inp.style.height = "auto";
   inp.style.height = Math.max(24, Math.min(180, inp.scrollHeight)) + "px";
+  if (shell.offsetHeight > h + 2 && typeof shell._centerY === "number") {
+    shell.style.top = Math.max(8, shell._centerY - shell.offsetHeight / 2).toFixed(1) + "px";
+  }
 
   setTimeout(() => {
     inp.focus();
@@ -109,25 +119,25 @@ function showContextMenu(x, y, nodeId) {
   m.innerHTML = "";
   const isNode = !!nodeId;
   const items = isNode ? [
-    { label: "✏️ 编辑文字 (F2 / 双击)", fn: () => beginInlineEdit(nodeId, false) },
-    { label: "↳ 插入子节点 (Tab)", fn: () => addChildNode(nodeId, true) },
-    { label: "↵ 插入同级节点 (Enter)", fn: () => addSiblingNode(nodeId, true), disabled: nodeId === doc.root.id },
+    { icon: "edit", label: "编辑文字 (F2 / 双击)", fn: () => beginInlineEdit(nodeId, false) },
+    { icon: "node", label: "插入子节点 (Tab)", fn: () => addChildNode(nodeId, true) },
+    { icon: "insert", label: "插入同级节点 (Enter)", fn: () => addSiblingNode(nodeId, true), disabled: nodeId === doc.root.id },
     { sep: true },
-    { label: "✂️ 剪切 (Ctrl+X)", fn: () => cutSelectedNodes() },
-    { label: "📋 复制 (Ctrl+C)", fn: () => copySelectedNodes(false) },
-    { label: "📥 粘贴 (Ctrl+V)", fn: () => pasteInteractive() },
-    { label: "🌿 粘贴命令行生图 (Ctrl+Shift+V)", fn: () => openCommandPasteModal() },
-    { label: "📑 快速克隆分支 (Ctrl+D)", fn: () => duplicateSelectedNodes() },
+    { icon: "scissors", label: "剪切 (Ctrl+X)", fn: () => cutSelectedNodes() },
+    { icon: "copy", label: "复制 (Ctrl+C)", fn: () => copySelectedNodes(false) },
+    { icon: "paste", label: "粘贴 (Ctrl+V)", fn: () => pasteInteractive() },
+    { icon: "command", label: "粘贴命令行生图 (Ctrl+Shift+V)", fn: () => openCommandPasteModal() },
+    { icon: "duplicate", label: "快速克隆分支 (Ctrl+D)", fn: () => duplicateSelectedNodes() },
     { sep: true },
-    { label: "🎨 引导图标", fn: () => openLeadIconPickerForSelection() },
-    { label: "☑️ 切换任务框", fn: () => toggleTaskOnNode(nodeId) },
-    { label: "🔗 添加跨节点关联线", fn: () => { state.pendingAssocFromId = nodeId; showToast("请点击另一个目标节点创建关联线"); } },
-    { label: "🧲 复位自由偏移", fn: () => resetNodeOffset(nodeId) },
-    { label: "🗑️ 删除节点 (Del)", danger: true, fn: () => deleteNode(nodeId), disabled: nodeId === doc.root.id }
+    { icon: "sparkles", label: "引导图标", fn: () => openLeadIconPickerForSelection() },
+    { icon: "checkSquare", label: "切换任务框", fn: () => toggleTaskOnNode(nodeId) },
+    { icon: "link", label: "添加跨节点关联线", fn: () => { state.pendingAssocFromId = nodeId; showToast("请点击另一个目标节点创建关联线"); } },
+    { icon: "magnet", label: "复位自由偏移", fn: () => resetNodeOffset(nodeId) },
+    { icon: "trash", label: "删除节点 (Del)", danger: true, fn: () => deleteNode(nodeId), disabled: nodeId === doc.root.id }
   ] : [
-    { label: "✨ 居中适配全图", fn: () => fitToView(false) },
-    { label: "🌿 粘贴命令行生图 (Ctrl+Shift+V)", fn: () => openCommandPasteModal() },
-    { label: "☑️ 全选所有节点 (Ctrl+A)", fn: () => selectAllNodes() }
+    { icon: "fit", label: "居中适配全图", fn: () => fitToView(false) },
+    { icon: "command", label: "粘贴命令行生图 (Ctrl+Shift+V)", fn: () => openCommandPasteModal() },
+    { icon: "checkSquare", label: "全选所有节点 (Ctrl+A)", fn: () => selectAllNodes() }
   ];
 
   items.forEach((it) => {
@@ -137,7 +147,8 @@ function showContextMenu(x, y, nodeId) {
     }
     const row = document.createElement("div");
     row.className = "ctx-item" + (it.danger ? " danger" : "");
-    row.textContent = it.label;
+    row.innerHTML = svgIcon(it.icon, 14) + "<span></span>";
+    row.querySelector("span").textContent = it.label;
     if (it.disabled) {
       row.style.opacity = "0.4"; row.style.pointerEvents = "none";
     } else {
@@ -145,7 +156,7 @@ function showContextMenu(x, y, nodeId) {
     }
     m.appendChild(row);
   });
-  m.style.left = Math.min(window.innerWidth - 230, x) + "px";
+  m.style.left = Math.min(window.innerWidth - 240, x) + "px";
   m.style.top = Math.min(window.innerHeight - 360, Math.max(12, y)) + "px";
   m.classList.add("open");
 }
@@ -182,12 +193,17 @@ export function setupCanvasEvents() {
   const stage = el("canvas-stage");
   const svg = el("mindmap-svg");
   const inp = el("inline-editor");
+  const shell = el("inline-editor-shell");
   if (!stage || !svg) return;
 
   if (inp) {
     inp.oninput = () => {
       inp.style.height = "auto";
       inp.style.height = Math.max(24, Math.min(180, inp.scrollHeight)) + "px";
+      if (shell && typeof shell._centerY === "number" && shell._baseH) {
+        const curH = shell.offsetHeight;
+        shell.style.top = Math.max(8, shell._centerY - curH / 2).toFixed(1) + "px";
+      }
     };
     inp.onkeydown = (e) => {
       e.stopPropagation();
@@ -197,7 +213,7 @@ export function setupCanvasEvents() {
     inp.onblur = () => { if (state.editingNodeId) commitInlineEdit(); };
   }
 
-  let dragMode = null; // "pan" | "node" | "marquee"
+  let dragMode = null;
   let startPtr = null;
   let origPan = null;
   let draggedEntries = [];
@@ -206,6 +222,7 @@ export function setupCanvasEvents() {
 
   svg.addEventListener("pointerdown", (e) => {
     hideContextMenu();
+    closeFloatingPopovers();
     if (state.editingNodeId) commitInlineEdit();
     const doc = activeDoc();
     if (!doc) return;
@@ -219,8 +236,20 @@ export function setupCanvasEvents() {
       e.stopPropagation();
       const f = findNodeInDoc(doc, linkEl.getAttribute("data-link-badge"));
       if (f && f.node.link) {
-        if (f.node.link.startsWith("#")) { setSelection([f.node.link.slice(1)], f.node.link.slice(1)); panToNode(f.node.link.slice(1), false); }
-        else MS.Host.send("shell.openExternal", { url: f.node.link });
+        const lnk = f.node.link.trim();
+        if (lnk.startsWith("node://")) {
+          const tid = lnk.slice(7);
+          setSelection([tid], tid);
+          panToNode(tid, false);
+        } else if (lnk.startsWith("#")) {
+          const tid = lnk.slice(1);
+          setSelection([tid], tid);
+          panToNode(tid, false);
+        } else if (/^(https?:|mailto:)/i.test(lnk)) {
+          Host.send("shell.openExternal", { url: lnk });
+        } else {
+          Host.send("shell.openLocal", { path: lnk });
+        }
       }
       return;
     }
@@ -293,7 +322,6 @@ export function setupCanvasEvents() {
       return;
     }
 
-    // Empty canvas click: hide floating bar without losing selectedId + start marquee
     if (e.button === 0 && !nodeGrp) {
       hideFloatingBar();
       dragMode = "marquee";
@@ -318,7 +346,11 @@ export function setupCanvasEvents() {
     }
 
     if (dragMode === "node" && dragMoved && draggedEntries.length) {
-      state.isDraggingNode = true;
+      if (!state.isDraggingNode) {
+        state.isDraggingNode = true;
+        state.draggingTopIds = draggedEntries.map((x) => x.id);
+        Host.send("scheduler.setDragging", { dragging: true });
+      }
       const wx = dx / state.zoom;
       const wy = dy / state.zoom;
       if (!draggedEntries._undoRecorded) {
@@ -335,7 +367,6 @@ export function setupCanvasEvents() {
           it.node.dy = Math.round(it.oy + wy);
         }
       });
-      // Optimization 1: Fast incremental SVG update only during pointermove drag!
       renderCanvas({ skipHostState: true });
       updateFloatingBar();
       const firstInfo = hooks.lastLayout && hooks.lastLayout.nodeMap[draggedEntries[0].id];
@@ -364,9 +395,12 @@ export function setupCanvasEvents() {
     dragMode = null;
 
     if (prevMode === "node") {
+      const wasDragging = state.isDraggingNode;
       state.isDraggingNode = false;
+      state.draggingTopIds = [];
+      if (wasDragging) Host.send("scheduler.setDragging", { dragging: false });
       const gl = el("guides-layer"); if (gl) gl.innerHTML = "";
-      // Apply deferred hardware degradation after drag completes (Requirement 6)
+
       if (state.scheduler.effectiveDegraded !== state.scheduler.pendingDegraded) {
         state.scheduler.effectiveDegraded = state.scheduler.pendingDegraded;
         hooks.updatePerfBadge && hooks.updatePerfBadge();
@@ -399,10 +433,16 @@ export function setupCanvasEvents() {
             delete moved.node.dx;
             delete moved.node.dy;
             delete moved.node.manualPos;
+            const entry = activeEntry();
+            if (entry && entry.undo.length) entry.undo[entry.undo.length - 1].label = "拖拽调整节点父级";
+            showToast("已移动到「" + (dstP.node.title || "目标节点") + "」下（Ctrl+Z 可撤销）");
           }
         }
       }
-      if (dragMoved) hooks.renderAll();
+      if (dragMoved) {
+        hooks.renderAll();
+        if (hooks.lastLayout) renderMinimap(hooks.lastLayout, true);
+      }
     } else if (prevMode === "marquee") {
       if (marqueeRect && hooks.lastLayout) {
         const sr = stage.getBoundingClientRect();
@@ -452,7 +492,7 @@ export function setupCanvasEvents() {
 
   stage.addEventListener("wheel", (e) => {
     e.preventDefault();
-    const isZoom = e.ctrlKey || state.settings.wheelBehavior !== "pan";
+    const isZoom = e.ctrlKey || (state.settings.wheelBehavior !== "pan" && state.settings.wheelBehavior !== "scroll");
     if (isZoom) {
       const sr = stage.getBoundingClientRect();
       const mx = e.clientX - sr.left, my = e.clientY - sr.top;
@@ -473,6 +513,9 @@ export function setupCanvasEvents() {
   window.addEventListener("click", (e) => {
     if (!e.target.closest("#ctx-menu")) hideContextMenu();
     if (!e.target.closest("#file-ctx-menu")) { const fm = el("file-ctx-menu"); if (fm) fm.classList.remove("open"); }
+    if (!e.target.closest("#st-font-trigger") && !e.target.closest("#st-font-popover")) {
+      const fp = el("st-font-popover"); if (fp) fp.classList.remove("open");
+    }
   });
 }
 

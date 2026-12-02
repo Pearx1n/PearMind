@@ -1,10 +1,8 @@
 /* MindSpace Multi-Format Import & Export (.mindspace, MD, OPML, FreeMind, iThoughts, TXT, SVG, PNG/JPG) */
-(function (global) {
-  "use strict";
-  const MS = (global.MS = global.MS || {});
+const MS = (window.MS = window.MS || {});
 
-  let uidSeq = 1;
-  function genId(prefix) {
+let uidSeq = 1;
+export function genId(prefix) {
     return (prefix || "n") + "-" + Date.now().toString(36) + "-" + (uidSeq++).toString(36);
   }
 
@@ -39,7 +37,7 @@
 
   // --- EXPORT ---
   function toMindSpaceJson(doc) {
-    const ver = (MS.App && MS.App.state && MS.App.state.appVersion) || "2.7.0";
+    const ver = (MS.App && MS.App.state && MS.App.state.appVersion) || "2.7.1";
     return JSON.stringify({
       format: "pearmind",
       version: ver + "-win11",
@@ -365,16 +363,23 @@
     return imported;
   }
 
+  function cleanPlainField(val) {
+    if (typeof val !== "string") return "";
+    let s = val.replace(/<\s*script[\s\S]*?>[\s\S]*?<\/\s*script\s*>/gi, "");
+    if (/<\s*\/?\s*[a-z!]|on[a-z]+\s*=|javascript:/i.test(s)) {
+      s = MS.Sanitize && MS.Sanitize.stripTags ? MS.Sanitize.stripTags(s) : s.replace(/<[^>]*>/g, "");
+    }
+    return s;
+  }
+
   function sanitizeDocumentTree(doc) {
     if (!doc || !MS.Sanitize) return;
+    if (typeof doc.title === "string") doc.title = cleanPlainField(doc.title);
     function walk(node) {
       if (!node || typeof node !== "object") return;
-      if (typeof node.title === "string") {
-        node.title = node.title.replace(/<\s*script[\s\S]*?>[\s\S]*?<\/\s*script\s*>/gi, "");
-        if (/<\s*\/?\s*(?:script|img|svg|iframe|object|embed|style|link|meta)\b|\bon[a-z]+\s*=/i.test(node.title)) {
-          node.title = MS.Sanitize.stripTags ? MS.Sanitize.stripTags(node.title) : node.title.replace(/<[^>]*>/g, "");
-        }
-      }
+      if (typeof node.title === "string") node.title = cleanPlainField(node.title);
+      if (typeof node.note === "string") node.note = cleanPlainField(node.note);
+      if (typeof node.latex === "string") node.latex = cleanPlainField(node.latex);
       if (node.link) node.link = MS.Sanitize.sanitizeUrl(node.link);
       if (node.image && node.image.dataUrl) {
         const u = String(node.image.dataUrl);
@@ -391,8 +396,17 @@
       if (Array.isArray(node.children)) node.children.forEach(walk);
     }
     walk(doc.root);
+    if (Array.isArray(doc.associations)) {
+      doc.associations.forEach((a) => {
+        if (a && typeof a.label === "string") a.label = cleanPlainField(a.label);
+      });
+    }
     if (Array.isArray(doc.summaries)) {
-      doc.summaries.forEach(function (s) { if (s && s.summaryNode) walk(s.summaryNode); });
+      doc.summaries.forEach((s) => {
+        if (!s) return;
+        if (typeof s.text === "string") s.text = cleanPlainField(s.text);
+        if (s.summaryNode) walk(s.summaryNode);
+      });
     }
   }
 
@@ -471,18 +485,33 @@
       const scale = 2;
       const w = Math.min(4800, Math.max(600, Math.round(width * scale)));
       const h = Math.min(4800, Math.max(400, Math.round(height * scale)));
+      const outMime = mime || "image/png";
+      const hexM = /#[0-9a-fA-F]{3,8}/.exec(String(bgColor || ""));
+      const fillBg = (bgColor && String(bgColor).indexOf("linear-gradient(") === 0) ? (hexM ? hexM[0] : "#FFFFFF") : (bgColor || "#FFFFFF");
       const img = new Image();
-      img.onload = function () {
+      img.onload = async function () {
         try {
+          if (typeof OffscreenCanvas === "function" && OffscreenCanvas.prototype.convertToBlob) {
+            const off = new OffscreenCanvas(w, h);
+            const ctx = off.getContext("2d");
+            ctx.fillStyle = fillBg;
+            ctx.fillRect(0, 0, w, h);
+            ctx.drawImage(img, 0, 0, w, h);
+            const blob = await off.convertToBlob({ type: outMime, quality: 0.94 });
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result || ""));
+            reader.onerror = () => reject(new Error("OffscreenCanvas 转码失败"));
+            reader.readAsDataURL(blob);
+            return;
+          }
           const canvas = document.createElement("canvas");
           canvas.width = w;
           canvas.height = h;
           const ctx = canvas.getContext("2d");
-          const hexM = /#[0-9a-fA-F]{3,8}/.exec(String(bgColor || ""));
-          ctx.fillStyle = (bgColor && String(bgColor).indexOf("linear-gradient(") === 0) ? (hexM ? hexM[0] : "#FFFFFF") : (bgColor || "#FFFFFF");
+          ctx.fillStyle = fillBg;
           ctx.fillRect(0, 0, w, h);
           ctx.drawImage(img, 0, 0, w, h);
-          resolve(canvas.toDataURL(mime || "image/png", 0.94));
+          resolve(canvas.toDataURL(outMime, 0.94));
         } catch (err) {
           reject(err);
         }
@@ -494,17 +523,33 @@
     });
   }
 
-  MS.IO = {
-    genId: genId,
-    makeBasicNode: makeBasicNode,
-    parsePlainText: parsePlainText,
-    toMindSpaceJson: toMindSpaceJson,
-    toMarkdown: toMarkdown,
-    toOpml: toOpml,
-    toFreeMind: toFreeMind,
-    toPlainText: toPlainText,
-    importByExtension: importByExtension,
-    buildStandaloneSvg: buildStandaloneSvg,
-    svgToRasterDataUrl: svgToRasterDataUrl
+  export {
+    makeBasicNode,
+    parsePlainText,
+    toMindSpaceJson,
+    toMarkdown,
+    toOpml,
+    toFreeMind,
+    toPlainText,
+    importByExtension,
+    sanitizeDocumentTree,
+    buildStandaloneSvg,
+    svgToRasterDataUrl
   };
-})(window);
+
+  export const IO = {
+    genId,
+    makeBasicNode,
+    parsePlainText,
+    toMindSpaceJson,
+    toMarkdown,
+    toOpml,
+    toFreeMind,
+    toPlainText,
+    importByExtension,
+    sanitizeDocumentTree,
+    buildStandaloneSvg,
+    svgToRasterDataUrl
+  };
+
+  MS.IO = IO;

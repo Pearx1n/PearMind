@@ -1,7 +1,5 @@
 /* Layout Measurement Cache & Shared Geometry Helpers (split from layout-engine.js <= 800 lines) */
-(function (global) {
-  "use strict";
-  const MS = (global.MS = global.MS || {});
+const MS = (window.MS = window.MS || {});
 
   let measureCtx = null;
   const measureCache = new Map();
@@ -177,10 +175,7 @@
            a.y + a.h + p > b.y;
   }
 
-  MS.LayoutHelpers = {
-    computeTaskStats: computeTaskStats,
-    measureNode: measureNode,
-    resolveEffectiveConfig: resolveEffectiveConfig,
-    boxesOverlap: boxesOverlap
-  };
-})(window);
+export { computeTaskStats, measureNode, resolveEffectiveConfig, boxesOverlap };
+export const LayoutHelpers = { computeTaskStats, measureNode, resolveEffectiveConfig, boxesOverlap };
+
+MS.LayoutHelpers = LayoutHelpers;

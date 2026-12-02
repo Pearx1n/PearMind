@@ -1,4 +1,19 @@
-/* PearMind ES Module Entrypoint: Lifecycle, Startup Flow, Scheduler Ticks, Responsive UI & MS.App API */
+/* PearMind v2.7.1 Pure ES Module Entrypoint: Lifecycle, Dual-Split Editing, Live Theme & MS.App */
+import "./sanitize.js";
+import "./presets-layouts.js";
+import "./presets-palettes.js";
+import "./presets-stickers.js";
+import "./presets-fonts.js";
+import "./presets-node-icons.js";
+import "./latex-lite.js";
+import "./io-formats.js";
+import "./visio-engine.js";
+import "./layout-helpers.js";
+import "./layout-engine.js";
+import "./ai-assistant.js";
+import "./outline-view.js";
+import "./icons-svg.js";
+
 import {
   isWebViewHost, el, Host, DEFAULT_SHORTCUTS, SHORTCUT_LABELS, state, hooks,
   activeEntry, activeDoc, cloneDoc, showToast, findNodeAndParent, findNodeInDoc,
@@ -6,13 +21,13 @@ import {
   persistSettings, createBlankDoc, recordUndo
 } from "./state.js";
 import {
-  openModal, closeModal, openShortcutsModal, openStickerModal, openLatexModal,
+  closeModal, openShortcutsModal, openStickerModal, openLatexModal,
   openDrawModal, openLinkModal, openNoteModal, openExportModal, openAiModal,
   openTemplatesModal, openRecentModal
 } from "./modals-core.js";
 import { openFirstLaunchModal, openStartupChoiceModal, openSettingsModal, openContactModal } from "./modals-settings.js";
 import { clearRenderCache, renderCanvas, fitToView, panToNode } from "./renderer.js";
-import { hideFloatingBar, updateFloatingBar } from "./floating-bar.js";
+import { hideFloatingBar, updateFloatingBar, showFloatingBarForSelection } from "./floating-bar.js";
 import { setFileSidebarHandlers, refreshFileSidebar, toggleFileSidebar } from "./file-sidebar.js";
 import { openCommandPasteModal } from "./command-paste.js";
 import {
@@ -40,6 +55,32 @@ function makeStarterSampleDoc() {
   return createBlankDoc();
 }
 
+function saveActiveViewportToEntry() {
+  const entry = activeEntry();
+  if (!entry) return;
+  entry.view = {
+    panX: state.panX,
+    panY: state.panY,
+    zoom: state.zoom,
+    selectedId: state.selectedId,
+    selectedIds: (state.selectedIds || []).slice()
+  };
+}
+
+function restoreViewportFromEntry(entry) {
+  if (!entry || !entry.doc || !entry.doc.root) return false;
+  if (entry.view && typeof entry.view.zoom === "number") {
+    state.panX = entry.view.panX;
+    state.panY = entry.view.panY;
+    state.zoom = entry.view.zoom;
+    const ids = (entry.view.selectedIds && entry.view.selectedIds.length) ? entry.view.selectedIds : [entry.doc.root.id];
+    setSelection(ids, entry.view.selectedId || ids[0]);
+    return true;
+  }
+  setSelection([entry.doc.root.id], entry.doc.root.id);
+  return false;
+}
+
 export function renderTabs() {
   const wrap = el("doc-tabs");
   if (!wrap) return;
@@ -47,10 +88,22 @@ export function renderTabs() {
   state.docs.forEach((entry, idx) => {
     const tab = document.createElement("div");
     tab.className = "doc-tab" + (idx === state.activeDocIdx ? " active" : "");
+    tab.title = entry.path ? entry.path : "未保存的新文档 · Ctrl+S 保存到本地";
+    if (!entry.path || entry.dirty) {
+      const dot = document.createElement("span");
+      dot.className = "doc-tab-dot";
+      tab.appendChild(dot);
+    }
     const titleSpan = document.createElement("span");
     titleSpan.className = "doc-tab-title";
     titleSpan.textContent = (entry.doc.root.title || entry.doc.title || "未命名导图") + (entry.dirty ? " *" : "");
     tab.appendChild(titleSpan);
+    if (!entry.path) {
+      const badge = document.createElement("span");
+      badge.className = "doc-tab-unsaved";
+      badge.textContent = "未保存";
+      tab.appendChild(badge);
+    }
     if (state.docs.length > 1) {
       const cls = document.createElement("span");
       cls.className = "doc-tab-close";
@@ -72,22 +125,56 @@ async function closeDocTab(idx) {
   else {
     state.activeDocIdx = Math.max(0, Math.min(state.docs.length - 1, state.activeDocIdx));
     clearRenderCache();
+    restoreViewportFromEntry(activeEntry());
     renderAll();
   }
 }
 
 function switchDocTab(idx) {
   if (idx < 0 || idx >= state.docs.length || idx === state.activeDocIdx) return;
+  saveActiveViewportToEntry();
   state.activeDocIdx = idx;
   clearRenderCache();
-  const doc = activeDoc();
-  if (doc) setSelection([doc.root.id], doc.root.id);
+  const restored = restoreViewportFromEntry(activeEntry());
   renderAll();
-  fitToView(true);
+  if (!restored) fitToView(true);
+}
+
+export function activateDocFromSplit(docIdx, clickedNodeId) {
+  const prevIdx = state.activeDocIdx;
+  if (docIdx >= 0 && docIdx < state.docs.length && docIdx !== prevIdx) {
+    saveActiveViewportToEntry();
+    state.compareSide = state.compareSide === "right" ? "left" : "right";
+    state.activeDocIdx = docIdx;
+    state.compareDocIdx = prevIdx;
+    clearRenderCache();
+    const entry = activeEntry();
+    const restored = restoreViewportFromEntry(entry);
+    if (clickedNodeId && entry && findNodeInDoc(entry.doc, clickedNodeId)) {
+      setSelection([clickedNodeId], clickedNodeId);
+    }
+    renderAll();
+    if (!restored) fitToView(true);
+    if (state.compareOpen) {
+      const cmpSel = el("compare-doc-select");
+      if (cmpSel) {
+        cmpSel.value = String(prevIdx);
+        cmpSel.dispatchEvent(new Event("change"));
+      }
+    }
+    if (clickedNodeId) showFloatingBarForSelection();
+    showToast("已切换至左侧/右侧激活画布进行编辑");
+  } else if (clickedNodeId) {
+    setSelection([clickedNodeId], clickedNodeId);
+    renderAll({ skipHostState: true });
+    panToNode(clickedNodeId, false);
+    showFloatingBarForSelection();
+  }
 }
 
 export function openDocInTab(doc, filePath) {
   if (!doc || !doc.root) return;
+  saveActiveViewportToEntry();
   if (MS.IO && MS.IO.sanitizeDocumentTree) MS.IO.sanitizeDocumentTree(doc);
   if (filePath) {
     const norm = String(filePath).toLowerCase();
@@ -221,10 +308,10 @@ function setupToolbarAndButtons() {
     }
   });
 
-  // Button micro-click feedback + ripple across UI
   document.addEventListener("pointerdown", (e) => {
     const btn = e.target.closest("button");
     if (!btn || btn.disabled) return;
+    if (!btn.classList.contains("tb-btn") && btn.id !== "btn-fit-view") return;
     btn.classList.remove("btn-clicked");
     void btn.offsetWidth;
     btn.classList.add("btn-clicked");
@@ -238,6 +325,7 @@ function setupToolbarAndButtons() {
   });
 
   const bind = (id, fn) => { const b = el(id); if (b) b.onclick = fn; };
+  bind("brand-btn", () => openContactDialog());
   bind("btn-new-doc", async () => {
     if (!(await guardUnsavedAction(activeEntry()))) return;
     openDocInTab(createBlankDoc(), null);
@@ -277,7 +365,7 @@ function setupToolbarAndButtons() {
   });
   bind("btn-draw", () => {
     const doc = activeDoc(); const f = doc && findNodeInDoc(doc, state.selectedId);
-    if (f) openDrawModal(f.node, (dataUrl) => { recordUndo("手绘涂鸦"); f.node.drawing = dataUrl ? { dataUrl, width: 140, height: 74 } : null; renderAll(); });
+    if (f) openDrawModal(f.node, (drawObj) => { recordUndo("手绘涂鸦"); f.node.drawing = drawObj || null; renderAll(); });
   });
   bind("btn-latex", () => {
     const doc = activeDoc(); const f = doc && findNodeInDoc(doc, state.selectedId);
@@ -314,13 +402,29 @@ function setupToolbarAndButtons() {
     const doc = activeDoc();
     const sel = doc && findNodeInDoc(doc, state.selectedId);
     openAiModal(doc, sel && sel.node, state.settings, {
-      onExpandNode: (target, children) => {
+      openSettings: () => openSettingsModalTo("ai_about"),
+      appendChildren: (targetId, children) => {
+        const target = findNodeInDoc(doc, targetId);
+        if (!target) return;
         recordUndo("AI 扩展节点");
-        target.collapsed = false;
-        target.children = (target.children || []).concat(children);
+        target.node.collapsed = false;
+        target.node.children = (target.node.children || []).concat(children);
         renderAll();
       },
-      onApplyDoc: (newDoc) => openDocInTab(newDoc, null)
+      openGeneratedMap: (rootNode) => {
+        if (!rootNode) return;
+        const nextDoc = createBlankDoc();
+        nextDoc.root = rootNode;
+        nextDoc.title = rootNode.title || "AI 生成导图";
+        openDocInTab(nextDoc, null);
+      },
+      renameNode: (targetId, nextText) => {
+        const target = findNodeInDoc(doc, targetId);
+        if (!target || !nextText) return;
+        recordUndo("AI 润色节点");
+        target.node.title = nextText;
+        renderAll();
+      }
     });
   });
   bind("btn-focus", () => { state.focusMode = !state.focusMode; renderAll(); });
@@ -328,15 +432,16 @@ function setupToolbarAndButtons() {
   bind("btn-follow", () => { state.settings.safeViewportFollow = !state.settings.safeViewportFollow; persistSettings(); renderAll(); });
   bind("btn-search", () => openSearchBar());
   bind("btn-search-close", () => closeSearchBar());
-  bind("btn-search-prev", () => jumpSearch(state.searchIdx - 1));
-  bind("btn-search-next", () => jumpSearch(state.searchIdx + 1));
+  bind("btn-search-prev", () => jumpSearch(state.searchIdx < 0 ? state.searchMatches.length - 1 : state.searchIdx - 1));
+  bind("btn-search-next", () => jumpSearch(state.searchIdx < 0 ? 0 : state.searchIdx + 1));
   bind("btn-compare", () => toggleComparePane());
   bind("btn-toggle-inspector", () => { state.inspectorOpen = !state.inspectorOpen; renderAll(); });
-  bind("btn-templates", () => openTemplatesModal((tpl) => openDocInTab(tpl.build(), null)));
+  bind("btn-templates", () => openTemplatesModal((builtDoc) => openDocInTab(builtDoc, null)));
   bind("btn-recent", () => openRecentModal(state.recentFiles, (p) => openDocumentByPath(p)));
   bind("btn-shortcuts-help", () => openShortcutsModal(state.settings.shortcuts, SHORTCUT_LABELS));
   bind("btn-contact", () => openContactDialog());
   bind("btn-settings", () => openSettingsModalTo("general"));
+  bind("btn-toolbar-settings", () => openSettingsModalTo("general"));
   bind("btn-tool-select", () => setToolMode("select"));
   bind("btn-tool-pan", () => setToolMode("pan"));
   bind("btn-zoom-in", () => { state.zoom = Math.min(3.5, state.zoom * 1.15); renderCanvas({ skipHostState: true }); updateFloatingBar(); });
@@ -348,8 +453,15 @@ function setupToolbarAndButtons() {
   if (sInp) {
     sInp.oninput = (e) => runSearch(e.target.value);
     sInp.onkeydown = (e) => {
-      if (e.key === "Enter") { e.preventDefault(); jumpSearch(e.shiftKey ? state.searchIdx - 1 : state.searchIdx + 1); }
-      else if (e.key === "Escape") closeSearchBar();
+      if (e.key === "Enter") {
+        e.preventDefault();
+        const nextIdx = state.searchIdx < 0
+          ? (e.shiftKey ? Math.max(0, state.searchMatches.length - 1) : 0)
+          : (e.shiftKey ? state.searchIdx - 1 : state.searchIdx + 1);
+        jumpSearch(nextIdx);
+      } else if (e.key === "Escape") {
+        closeSearchBar();
+      }
     };
   }
   document.querySelectorAll("[data-search-scope]").forEach((btn) => {
@@ -372,12 +484,30 @@ export function openSettingsModalTo(tabId, focusCtrlId) {
   openSettingsModal(state.settings, DEFAULT_SHORTCUTS, SHORTCUT_LABELS, {
     initialTab: tabId || "general",
     focusControlId: focusCtrlId || "",
+    appVersion: state.appVersion,
     schedulerStatus: state.scheduler,
-    onRefreshFonts: async () => {
+    refreshSystemFonts: async () => {
       const res = await Host.request("fonts.list");
       if (res && Array.isArray(res.fonts) && MS.Fonts) MS.Fonts.setSystemFonts(res.fonts);
       return (MS.Fonts && MS.Fonts.systemFonts) || [];
     },
+    applyDocFont: (fontFamily) => {
+      state.settings.defaultFontFamily = fontFamily || "";
+      persistSettings();
+      const doc = activeDoc();
+      if (doc) {
+        recordUndo("应用全局默认字体");
+        doc.defaultFontFamily = fontFamily || "";
+        renderAll();
+        showToast("已将全局默认字体应用到当前导图");
+      }
+    },
+    onPerfModePreview: (mode) => Host.send("scheduler.setMode", { mode }),
+    onCopyEmail: (addr) => {
+      if (navigator.clipboard) navigator.clipboard.writeText(addr).catch(() => {});
+      showToast("已复制邮箱 " + addr);
+    },
+    onSendMail: (url) => Host.send("shell.openExternal", { url }),
     onOpenContact: () => openContactDialog()
   }, (nextSettings, applyNow) => {
     const prevMode = state.settings.perfMode;
@@ -404,6 +534,13 @@ export function openContactDialog() {
 }
 
 function setupHostEvents() {
+  const mql = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)");
+  if (mql && typeof mql.addEventListener === "function") {
+    mql.addEventListener("change", (ev) => {
+      state.systemDark = !!ev.matches;
+      if ((state.settings.uiThemeMode || "system") === "system") renderAll({ skipInspector: true });
+    });
+  }
   if (!isWebViewHost) return;
   window.chrome.webview.addEventListener("message", async (ev) => {
     let msg = ev.data;
@@ -414,6 +551,9 @@ function setupHostEvents() {
       state.scheduler.pendingDegraded = !!msg.payload.degraded;
       if (!state.isDraggingNode) state.scheduler.effectiveDegraded = state.scheduler.pendingDegraded;
       updatePerfBadge();
+    } else if (msg.type === "host.systemThemeChanged" && msg.payload) {
+      state.systemDark = !!msg.payload.systemDark;
+      if ((state.settings.uiThemeMode || "system") === "system") renderAll({ skipInspector: true });
     } else if (msg.type === "host.requestClose") {
       commitInlineEdit();
       const ok = await guardUnsavedAction(activeEntry());
@@ -433,9 +573,10 @@ async function boot() {
   hooks.openDocInTab = openDocInTab;
   hooks.openSettingsModalTo = openSettingsModalTo;
   hooks.updatePerfBadge = updatePerfBadge;
+  hooks.activateDocFromSplit = activateDocFromSplit;
   hooks.onSaveSilent = saveActiveSilent;
   hooks.onSaveState = () => {
-    if (location.search.indexOf("selftest=1") >= 0 || location.search.indexOf("bench1000=1") >= 0) return;
+    if (location.search.indexOf("selftest=1") >= 0) return;
     syncLocalStatePayload();
   };
 
@@ -458,10 +599,10 @@ async function boot() {
   setupKeyboardAndPaste({ openSearchBar, closeSearchBar, saveActiveDocument, openDocumentDialog });
   setupHostEvents();
 
-  let ready = { appVersion: "2.7.0", settings: {}, recentFiles: [], hasStateFile: false, localState: {}, systemDark: false };
+  let ready = { appVersion: "2.7.1", settings: {}, recentFiles: [], hasStateFile: false, localState: {}, systemDark: false };
   try { ready = await Host.request("app.ready"); } catch (_) {}
 
-  state.appVersion = ready.appVersion || "2.7.0";
+  state.appVersion = ready.appVersion || "2.7.1";
   state.settings = Object.assign({}, state.settings, ready.settings || {});
   if (!ready.settings || !ready.settings.autoSaveV27Migrated) {
     state.settings.autoSaveEnabled = true;
@@ -478,10 +619,8 @@ async function boot() {
   if (ready.schedulerStatus) Object.assign(state.scheduler, ready.schedulerStatus);
   applySettingsToDom();
 
-  const isBench = Number(ready.benchSeconds) > 0 || location.search.indexOf("bench1000=1") >= 0;
   const isSelfTest = !!ready.selfTestMode || location.search.indexOf("selftest=1") >= 0;
 
-  // Defer OS font enumeration in interactive startup (<1.5s), but await in selftest mode
   const fontsPromise = Host.request("fonts.list").then((res) => {
     if (res && Array.isArray(res.fonts) && MS.Fonts) MS.Fonts.setSystemFonts(res.fonts);
   }).catch(() => {});
@@ -492,10 +631,9 @@ async function boot() {
   } else if (isSelfTest) {
     await fontsPromise;
     openDocInTab(makeStarterSampleDoc(), null);
+    await import("./selftest-v27.js");
+    await import("./selftest.js");
     if (MS.SelfTest) MS.SelfTest.run();
-  } else if (isBench) {
-    openDocInTab(createBlankDoc(), null);
-    if (MS.SelfTestV27) MS.SelfTestV27.runBench1000(Number(ready.benchSeconds) || 600);
   } else {
     openDocInTab(createBlankDoc(), null);
     refreshFileSidebar();
@@ -506,17 +644,32 @@ async function boot() {
       openStartupChoiceModal(ls, ls.lastStartupChoice || "reopen", async (choice) => {
         state.lastStartupChoice = choice;
         if (choice === "reopen") {
-          if (ls.lastFilePath) await openDocumentByPath(ls.lastFilePath);
-          else if (ls.lastSnapshot && ls.lastSnapshot.root) openDocInTab(cloneDoc(ls.lastSnapshot), null);
-          if (typeof ls.panX === "number" && typeof ls.panY === "number" && typeof ls.zoom === "number") {
-            state.panX = ls.panX; state.panY = ls.panY; state.zoom = ls.zoom;
+          let reopened = false;
+          if (ls.lastFilePath) {
+            reopened = await openDocumentByPath(ls.lastFilePath);
+            if (!reopened) showToast("上次打开的文件已移动或删除，已为您开启空白导图");
+          } else if (ls.lastSnapshot && ls.lastSnapshot.root) {
+            openDocInTab(cloneDoc(ls.lastSnapshot), null);
+            reopened = true;
           }
-          if (ls.selectedId) setSelection([ls.selectedId], ls.selectedId);
-          renderAll();
+          if (reopened) {
+            if (typeof ls.panX === "number" && typeof ls.panY === "number" && typeof ls.zoom === "number") {
+              state.panX = ls.panX; state.panY = ls.panY; state.zoom = ls.zoom;
+            }
+            if (ls.selectedId) setSelection([ls.selectedId], ls.selectedId);
+            renderAll();
+          }
         }
         syncLocalStatePayload();
       });
     }
+  }
+
+  state.bootElapsedMs = Math.round(performance.now() - state.bootStartMs);
+  const sk = el("boot-skeleton");
+  if (sk) {
+    sk.classList.add("loaded");
+    setTimeout(() => { if (sk.parentNode) sk.remove(); }, 220);
   }
 }
 
@@ -563,6 +716,7 @@ MS.App = {
   openContactDialog,
   toggleFileSidebar,
   toggleComparePane,
+  activateDocFromSplit,
   guardUnsavedAction,
   saveActiveSilent,
   syncLocalStatePayload

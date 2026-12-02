@@ -1,14 +1,16 @@
-/* Inspector Node Style Panel: Live Font Tryout Popover, Separated Color Sections & Gradient Presets */
+/* Inspector Node Style Panel: Unified Cards, 6 "梨想清风" Core Swatches, Collapsible More Colors & Live Font Preview */
 import {
   state, hooks, findNodeInDoc, getSelectedNodes, recordUndo,
-  DOPAMINE_FILL_SWATCHES, NODE_GRADIENT_PRESETS, TEXT_COLOR_SWATCHES,
-  BORDER_COLOR_SWATCHES, parseLinearGradientSpec
+  PEAR_FRESH_SWATCHES, DOPAMINE_FILL_SWATCHES, NODE_GRADIENT_PRESETS,
+  parseLinearGradientSpec
 } from "./state.js";
 import { escHtml } from "./modals-core.js";
 import { openLeadIconPickerForSelection } from "./tree-ops.js";
+import { svgIcon } from "./icons-svg.js";
 
 const MS = (window.MS = window.MS || {});
 let fillTabMode = "solid";
+let moreColorsOpen = false;
 
 function patchSelectedStyle(patch, undoLabel) {
   const nodes = getSelectedNodes();
@@ -33,19 +35,26 @@ function previewSvgTextFont(nodeIds, fontSpec) {
     if (grp) {
       grp.querySelectorAll("text.node-title-text").forEach((t) => {
         t.setAttribute("font-family", cssFam);
+        t.style.fontFamily = cssFam;
       });
     }
   });
 }
 
-function buildSection(title, contentHtml, sectionId) {
+function buildSection(title, subtitle, contentHtml, sectionId) {
   const sec = document.createElement("div");
-  sec.className = "ins-section";
+  sec.className = "insp-section";
   if (sectionId) sec.id = sectionId;
   const h = document.createElement("div");
-  h.className = "ins-title";
+  h.className = "insp-title";
   h.textContent = title;
   sec.appendChild(h);
+  if (subtitle) {
+    const sub = document.createElement("div");
+    sub.className = "insp-subtitle";
+    sub.textContent = subtitle;
+    sec.appendChild(sub);
+  }
   const wrap = document.createElement("div");
   wrap.innerHTML = contentHtml;
   sec.appendChild(wrap);
@@ -57,7 +66,7 @@ export function renderNodeStyleTab(body, doc) {
   if (!selected.length) {
     const empty = document.createElement("div");
     empty.className = "ins-empty";
-    empty.textContent = "在画布上点选任意节点（支持 Ctrl 多选 / 框选）后，可实时调整字体、多巴胺渐变配色、形状与边框样式。";
+    empty.textContent = "在画布上点选任意节点（支持 Ctrl 多选 / 框选）后，可实时调整字体、梨想清风配色、形状与边框样式。";
     body.appendChild(empty);
     return;
   }
@@ -77,6 +86,7 @@ export function renderNodeStyleTab(body, doc) {
   }
 
   const curFontSpec = st.fontFamily || "";
+  const effectiveFontSpec = st.fontFamily || doc.defaultFontFamily || "";
   const curFontSize = Number(st.fontSize) || (depth === 0 ? 18 : depth === 1 ? 14 : 13);
   const curFill = st.fill || (depth === 0 ? pal.rootFill : pal.nodeFill);
   const curText = st.textColor || (depth === 0 ? pal.rootText : pal.nodeText);
@@ -84,55 +94,86 @@ export function renderNodeStyleTab(body, doc) {
   const curShape = st.shape || (depth === 0 ? (lay.rootShape || "pill") : (lay.nodeShape || "rounded"));
 
   const builtin = (MS.Fonts && MS.Fonts.builtinFonts) || [];
-  const sysFonts = (MS.Fonts && MS.Fonts.systemFonts) || [];
-  const fontSec = buildSection("实时预览与字体样式",
-    '<div class="preview-card" id="st-live-preview" style="background:' + escHtml(curFill) + ';border-color:' + escHtml(curBorder.indexOf("linear-gradient") >= 0 ? "#16A34A" : curBorder) + ';margin-bottom:8px;">' +
-      '<div class="preview-title" id="ins-live-preview-text" style="color:' + escHtml(curText) + ';font-size:' + Math.min(24, Math.max(12, curFontSize)) + 'px;font-weight:' + (st.bold ? "700" : (depth === 0 ? "700" : "500")) + ';font-style:' + (st.italic ? "italic" : "normal") + ';font-family:' + escHtml(MS.Fonts ? MS.Fonts.resolveCssFamily(curFontSpec) : "inherit") + ';">' + escHtml(primary.title || "示例主题") + '</div>' +
-      '<div class="preview-sub" style="color:' + escHtml(curText) + ';opacity:0.75;">点开字体选择悬停即可试染渲染</div>' +
+  const fontSec = buildSection(
+    "字体与节点外观",
+    "悬停字体列表即可在画布与预览卡上实时试染",
+    '<div class="preview-card" id="st-live-preview" style="background:' + escHtml(curFill) + ';border-color:' + escHtml(curBorder.indexOf("linear-gradient") >= 0 ? "#16A34A" : curBorder) + ';">' +
+      '<div class="preview-title" id="ins-live-preview-text" style="color:' + escHtml(curText) + ';font-size:' + Math.min(24, Math.max(12, curFontSize)) + 'px;font-weight:' + (st.bold ? "700" : (depth === 0 ? "700" : "500")) + ';font-style:' + (st.italic ? "italic" : "normal") + ';font-family:' + escHtml(MS.Fonts ? MS.Fonts.resolveCssFamily(effectiveFontSpec) : "inherit") + ';">' + escHtml(primary.title || "示例主题") + '</div>' +
+      '<div class="preview-sub" style="color:' + escHtml(curText) + ';opacity:0.76;">梨想清风 · 实时样式预览</div>' +
     '</div>' +
-    '<div style="position:relative;margin-bottom:8px;">' +
+    '<div style="position:relative;margin-bottom:10px;">' +
       '<button type="button" id="st-font-trigger" class="field-input" style="width:100%;display:flex;justify-content:space-between;align-items:center;cursor:pointer;text-align:left;">' +
-        '<span>字体：' + escHtml(MS.Fonts ? MS.Fonts.displayName(curFontSpec) : (curFontSpec || "系统默认")) + '</span><span>▾</span>' +
+        '<span>字体：' + escHtml(MS.Fonts ? MS.Fonts.displayName(effectiveFontSpec) : (effectiveFontSpec || "系统默认")) + '</span>' +
+        svgIcon("chevronDown", 13) +
       '</button>' +
-      '<div id="st-font-popover" style="display:none;position:relative;margin-top:4px;border:1px solid var(--ms-border);border-radius:10px;background:var(--ms-surface);padding:6px;max-height:175px;overflow-y:auto;">' +
-        '<div id="st-font-list" style="display:flex;flex-direction:column;gap:3px;"></div>' +
+      '<div id="st-font-popover" class="font-picker-popover">' +
+        '<div style="padding:8px;border-bottom:1px solid var(--ms-border);background:var(--ms-surface-2);">' +
+          '<input type="text" id="st-font-search" class="ctrl-input" style="width:100%;height:30px;" placeholder="筛选内置或本地字体..." />' +
+        '</div>' +
+        '<div id="st-font-list" style="overflow-y:auto;padding:6px;display:flex;flex-direction:column;gap:3px;max-height:220px;"></div>' +
       '</div>' +
     '</div>' +
-    '<div class="font-range-row" style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">' +
-      '<span class="ins-label" style="min-width:46px;">字号</span>' +
-      '<input type="range" id="st-fsize-range" min="11" max="36" step="1" value="' + curFontSize + '" style="flex:1;accent-color:var(--ms-accent);" />' +
-      '<span id="st-fsize-val" style="min-width:34px;text-align:right;font-size:12px;font-weight:700;">' + curFontSize + 'px</span>' +
+    '<div class="font-range-row">' +
+      '<span class="ins-label" style="min-width:42px;">字号</span>' +
+      '<input type="range" id="st-fsize-range" class="ms-range" min="11" max="36" step="1" value="' + curFontSize + '" style="flex:1;" />' +
+      '<span id="st-fsize-val" style="min-width:36px;text-align:right;font-size:12px;font-weight:700;">' + curFontSize + 'px</span>' +
     '</div>' +
-    '<div class="seg-group" style="display:flex;gap:6px;margin-bottom:8px;">' +
+    '<div class="btn-row" style="margin-bottom:10px;">' +
       '<button type="button" class="chip-btn' + (st.bold ? " active" : "") + '" id="ins-btn-bold"><strong>B</strong> 加粗</button>' +
       '<button type="button" class="chip-btn' + (st.italic ? " active" : "") + '" id="ins-btn-italic"><em>I</em> 斜体</button>' +
       '<button type="button" class="chip-btn" id="st-reset-color">恢复默认配色</button>' +
     '</div>' +
-    '<div style="font-size:11px;color:var(--ms-text-muted);margin-bottom:4px;">节点外框形状</div>' +
-    '<div id="ins-shape-grid" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;"></div>',
+    '<div style="font-size:11px;font-weight:600;color:var(--ms-text-muted);margin-bottom:6px;">节点外框形状</div>' +
+    '<div id="ins-shape-grid" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;"></div>',
     "st-typo-section"
   );
   body.appendChild(fontSec);
 
   const selIds = selected.map((n) => n.id);
   const fPop = fontSec.querySelector("#st-font-popover");
+  if (fPop) fPop.addEventListener("pointerdown", (e) => e.stopPropagation());
   const fTrig = fontSec.querySelector("#st-font-trigger");
   const fList = fontSec.querySelector("#st-font-list");
-  fTrig.onclick = () => { fPop.style.display = fPop.style.display === "none" ? "block" : "none"; };
-  const allFontChoices = builtin.concat(sysFonts.slice(0, 60).map((fn) => ({ id: fn, name: fn, family: fn })));
-  allFontChoices.forEach((f) => {
-    const fVal = f.id === "default" ? "" : (f.family || f.id);
-    const opt = document.createElement("button");
-    opt.type = "button";
-    opt.className = "chip-btn" + (curFontSpec === fVal ? " active" : "");
-    opt.setAttribute("data-font-val", fVal);
-    opt.style.cssText = "text-align:left;width:100%;font-family:" + (MS.Fonts ? MS.Fonts.resolveCssFamily(fVal) : "inherit") + ";";
-    opt.textContent = f.name;
-    opt.onmouseenter = () => previewSvgTextFont(selIds, fVal);
-    opt.onclick = () => { fPop.style.display = "none"; patchSelectedStyle({ fontFamily: fVal }, "修改节点字体"); };
-    fList.appendChild(opt);
-  });
-  fList.onmouseleave = () => previewSvgTextFont(selIds, curFontSpec);
+  const fSearch = fontSec.querySelector("#st-font-search");
+  const allFontChoices = (MS.Fonts && MS.Fonts.getAllChoices) ? MS.Fonts.getAllChoices() : builtin;
+  let committedFontChoice = false;
+
+  const renderFontOptions = (q) => {
+    const query = String(q || "").trim().toLowerCase();
+    fList.innerHTML = "";
+    allFontChoices.filter((f) => !query || f.name.toLowerCase().indexOf(query) >= 0).forEach((f) => {
+      const fVal = f.id === "default" ? "" : (f.family || f.id);
+      const opt = document.createElement("button");
+      opt.type = "button";
+      opt.className = "chip-btn" + (curFontSpec === fVal ? " active" : "");
+      opt.setAttribute("data-font-val", fVal);
+      opt.style.cssText = "justify-content:flex-start;width:100%;font-family:" + (MS.Fonts ? MS.Fonts.resolveCssFamily(fVal) : "inherit") + ";";
+      opt.textContent = f.name;
+      opt.onmouseenter = () => previewSvgTextFont(selIds, fVal);
+      opt.onclick = (e) => {
+        e.stopPropagation();
+        committedFontChoice = true;
+        fPop.classList.remove("open");
+        patchSelectedStyle({ fontFamily: fVal }, "修改节点字体");
+      };
+      fList.appendChild(opt);
+    });
+  };
+  renderFontOptions("");
+  if (fSearch) fSearch.oninput = (e) => renderFontOptions(e.target.value);
+  fTrig.onclick = (e) => {
+    e.stopPropagation();
+    committedFontChoice = false;
+    const isOpen = fPop.classList.toggle("open");
+    if (isOpen) {
+      const r = fTrig.getBoundingClientRect();
+      fPop.style.left = Math.max(8, Math.min(window.innerWidth - 290, Math.round(r.left))) + "px";
+      fPop.style.top = Math.min(window.innerHeight - 300, Math.round(r.bottom + 6)) + "px";
+    }
+  };
+  fList.onmouseleave = () => {
+    if (!committedFontChoice) previewSvgTextFont(selIds, effectiveFontSpec);
+  };
 
   const sizeRange = fontSec.querySelector("#st-fsize-range");
   const sizeVal = fontSec.querySelector("#st-fsize-val");
@@ -155,43 +196,72 @@ export function renderNodeStyleTab(body, doc) {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "chip-btn" + (curShape === shKey ? " active" : "");
+    b.style.width = "100%";
     b.textContent = shapeMap[shKey];
     b.onclick = () => patchSelectedStyle({ shape: shKey }, "切换节点形状");
     shapeGrid.appendChild(b);
   });
 
-  // Separated Section 1: Fill Color + Gradient Tabs
-  const fillHex = /^#[0-9a-fA-F]{6}$/.test(st.fill || "") ? st.fill : "#ECFCCB";
+  // Fill Color: Default 6 Pear-Fresh Swatches + Collapsible Dopamine & Gradients
+  const fillHex = /^#[0-9a-fA-F]{6}$/.test(st.fill || "") ? st.fill : "#FFFFFF";
   const parsedGrad = parseLinearGradientSpec(st.fill || "");
-  const g1 = parsedGrad ? parsedGrad.c1 : "#84CC16";
-  const g2 = parsedGrad ? parsedGrad.c2 : "#14B8A6";
-  const fillSec = buildSection("节点填充色（多巴胺纯色 & 流光渐变）",
-    '<div style="display:flex;gap:5px;margin-bottom:8px;">' +
-      '<button type="button" class="chip-btn' + (fillTabMode === "solid" ? " active" : "") + '" data-fill-tab="solid">多巴胺纯色</button>' +
-      '<button type="button" class="chip-btn' + (fillTabMode === "gradient" ? " active" : "") + '" data-fill-tab="gradient">渐变配色</button>' +
-    '</div>' +
-    '<div id="st-fill-solid-pane" style="' + (fillTabMode === "solid" ? "" : "display:none;") + 'margin-bottom:8px;">' +
-      '<div id="ins-fill-swatches" style="display:flex;flex-wrap:wrap;gap:5px;"></div>' +
-    '</div>' +
-    '<div id="st-fill-grad-pane" style="' + (fillTabMode === "gradient" ? "" : "display:none;") + 'margin-bottom:8px;">' +
-      '<div id="ins-fill-grads" style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;margin-bottom:8px;"></div>' +
-      '<div class="grad-composer" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' +
-        '<input type="color" id="ins-grad-c1" value="' + escHtml(g1) + '" title="渐变起色"/>' +
-        '<input type="color" id="ins-grad-c2" value="' + escHtml(g2) + '" title="渐变终色"/>' +
-        '<button type="button" class="chip-btn" id="ins-grad-apply">应用自定义渐变</button>' +
-      '</div>' +
-    '</div>' +
-    '<div style="display:flex;align-items:center;gap:6px;">' +
+  const g1 = parsedGrad ? parsedGrad.c1 : "#16A34A";
+  const g2 = parsedGrad ? parsedGrad.c2 : "#A3E635";
+  const fillSec = buildSection(
+    "节点填充色",
+    "默认推荐 6 款「梨想清风」柔和色彩，可展开更多配色",
+    '<div id="ins-fresh-fill-swatches" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;"></div>' +
+    '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' +
       '<label class="color-well-label"><input type="color" id="ins-fill-picker" value="' + escHtml(fillHex) + '"/><span>自选纯色</span></label>' +
-      '<button type="button" class="chip-btn" id="ins-fill-clear">恢复填充默认</button>' +
+      '<button type="button" class="chip-btn" id="ins-fill-clear">恢复默认</button>' +
+    '</div>' +
+    '<button type="button" class="chip-btn more-colors-toggle" id="st-more-colors-toggle">' +
+      '<span>更多配色（多巴胺 / 渐变）</span>' + svgIcon(moreColorsOpen ? "chevronUp" : "chevronDown", 13) +
+    '</button>' +
+    '<div id="st-more-colors-panel" class="more-colors-panel" style="display:' + (moreColorsOpen ? "block" : "none") + ';">' +
+      '<div style="display:flex;gap:5px;margin-bottom:8px;">' +
+        '<button type="button" class="chip-btn' + (fillTabMode === "solid" ? " active" : "") + '" data-fill-tab="solid">多巴胺纯色</button>' +
+        '<button type="button" class="chip-btn' + (fillTabMode === "gradient" ? " active" : "") + '" data-fill-tab="gradient">流光渐变</button>' +
+      '</div>' +
+      '<div id="st-fill-solid-pane" style="' + (fillTabMode === "solid" ? "" : "display:none;") + '">' +
+        '<div id="ins-fill-swatches" style="display:flex;flex-wrap:wrap;gap:6px;"></div>' +
+      '</div>' +
+      '<div id="st-fill-grad-pane" style="' + (fillTabMode === "gradient" ? "" : "display:none;") + '">' +
+        '<div id="ins-fill-grads" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:8px;"></div>' +
+        '<div class="grad-composer">' +
+          '<input type="color" id="ins-grad-c1" value="' + escHtml(g1) + '" title="渐变起色"/>' +
+          '<input type="color" id="ins-grad-c2" value="' + escHtml(g2) + '" title="渐变终色"/>' +
+          '<button type="button" class="chip-btn" id="ins-grad-apply">应用自定义渐变</button>' +
+        '</div>' +
+      '</div>' +
     '</div>',
     "st-fill-section"
   );
   body.appendChild(fillSec);
 
+  const freshWrap = fillSec.querySelector("#ins-fresh-fill-swatches");
+  PEAR_FRESH_SWATCHES.forEach((c) => {
+    const sw = document.createElement("button");
+    sw.type = "button";
+    sw.className = "swatch" + (st.fill === c.value ? " active" : "");
+    sw.setAttribute("data-fill-swatch", c.value);
+    sw.style.background = c.value;
+    sw.title = c.name;
+    sw.onclick = () => patchSelectedStyle({ fill: c.value }, "修改节点填充色");
+    freshWrap.appendChild(sw);
+  });
+
+  fillSec.querySelector("#st-more-colors-toggle").onclick = () => {
+    moreColorsOpen = !moreColorsOpen;
+    const panel = fillSec.querySelector("#st-more-colors-panel");
+    if (panel) panel.style.display = moreColorsOpen ? "block" : "none";
+  };
+
   fillSec.querySelectorAll("[data-fill-tab]").forEach((tb) => {
     tb.onclick = () => {
       fillTabMode = tb.getAttribute("data-fill-tab");
+      moreColorsOpen = true;
+      fillSec.querySelector("#st-more-colors-panel").style.display = "block";
       fillSec.querySelector("#st-fill-solid-pane").style.display = fillTabMode === "solid" ? "" : "none";
       fillSec.querySelector("#st-fill-grad-pane").style.display = fillTabMode === "gradient" ? "" : "none";
       fillSec.querySelectorAll("[data-fill-tab]").forEach((x) => x.classList.toggle("active", x === tb));
@@ -201,22 +271,28 @@ export function renderNodeStyleTab(body, doc) {
   const fillSwWrap = fillSec.querySelector("#ins-fill-swatches");
   DOPAMINE_FILL_SWATCHES.forEach((c) => {
     const sw = document.createElement("button");
-    sw.type = "button"; sw.className = "swatch" + (st.fill === c.value ? " active" : "");
+    sw.type = "button";
+    sw.className = "swatch" + (st.fill === c.value ? " active" : "");
     sw.setAttribute("data-fill-swatch", c.value);
-    sw.style.background = c.value; sw.title = c.name;
+    sw.style.background = c.value;
+    sw.title = c.name;
     sw.onclick = () => patchSelectedStyle({ fill: c.value }, "修改节点填充色");
     fillSwWrap.appendChild(sw);
   });
+
   const fillGrWrap = fillSec.querySelector("#ins-fill-grads");
   NODE_GRADIENT_PRESETS.forEach((g) => {
     const chip = document.createElement("button");
-    chip.type = "button"; chip.className = "grad-chip" + (st.fill === g.value ? " active" : "");
+    chip.type = "button";
+    chip.className = "grad-chip" + (st.fill === g.value ? " active" : "");
     chip.setAttribute("data-grad-preset", g.value);
-    chip.style.cssText = "height:22px;border-radius:6px;border:1px solid rgba(15,23,42,0.12);background:" + g.value + ";cursor:pointer;";
+    chip.style.background = g.value;
     chip.title = g.name;
+    chip.textContent = g.name;
     chip.onclick = () => patchSelectedStyle({ fill: g.value, textColor: "#FFFFFF" }, "应用渐变填充");
     fillGrWrap.appendChild(chip);
   });
+
   fillSec.querySelector("#ins-fill-picker").oninput = (e) => patchSelectedStyle({ fill: e.target.value });
   fillSec.querySelector("#ins-fill-picker").onchange = () => recordUndo("自选节点填充色");
   fillSec.querySelector("#ins-grad-apply").onclick = () => {
@@ -226,10 +302,12 @@ export function renderNodeStyleTab(body, doc) {
   };
   fillSec.querySelector("#ins-fill-clear").onclick = () => patchSelectedStyle({ fill: "" }, "清除填充覆盖");
 
-  // Separated Section 2: Text Color
-  const textHex = /^#[0-9a-fA-F]{6}$/.test(st.textColor || "") ? st.textColor : "#0F172A";
-  const txtSec = buildSection("文字颜色",
-    '<div id="ins-text-swatches" style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:7px;"></div>' +
+  // Text Color Section (6 cohesive swatches default + picker)
+  const textHex = /^#[0-9a-fA-F]{6}$/.test(st.textColor || "") ? st.textColor : "#163020";
+  const txtSec = buildSection(
+    "文字颜色",
+    "快速切换文字明暗反差",
+    '<div id="ins-text-swatches" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:9px;"></div>' +
     '<div style="display:flex;gap:6px;align-items:center;">' +
       '<label class="color-well-label"><input type="color" id="ins-text-picker" value="' + escHtml(textHex) + '"/><span>自定义文字色</span></label>' +
       '<button type="button" class="chip-btn" id="ins-text-clear">跟随主题</button>' +
@@ -238,39 +316,45 @@ export function renderNodeStyleTab(body, doc) {
   );
   body.appendChild(txtSec);
   const txtSw = txtSec.querySelector("#ins-text-swatches");
-  TEXT_COLOR_SWATCHES.forEach((col) => {
+  PEAR_FRESH_SWATCHES.forEach((colObj) => {
     const b = document.createElement("button");
-    b.type = "button"; b.className = "swatch" + (st.textColor === col ? " active" : "");
-    b.style.background = col;
-    b.onclick = () => patchSelectedStyle({ textColor: col }, "修改文字颜色");
+    b.type = "button";
+    b.className = "swatch" + (st.textColor === colObj.value ? " active" : "");
+    b.style.background = colObj.value;
+    b.title = colObj.name;
+    b.onclick = () => patchSelectedStyle({ textColor: colObj.value }, "修改文字颜色");
     txtSw.appendChild(b);
   });
   txtSec.querySelector("#ins-text-picker").oninput = (e) => patchSelectedStyle({ textColor: e.target.value });
   txtSec.querySelector("#ins-text-clear").onclick = () => patchSelectedStyle({ textColor: "" }, "重置文字颜色");
 
-  // Separated Section 3: Border Color & Width
+  // Border Color & Width
   const bdHex = /^#[0-9a-fA-F]{6}$/.test(st.border || "") ? st.border : "#16A34A";
-  const bdSec = buildSection("边框颜色与粗细",
-    '<div id="ins-border-swatches" style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:7px;"></div>' +
-    '<div style="display:flex;gap:6px;align-items:center;margin-bottom:6px;">' +
+  const bdSec = buildSection(
+    "边框与线宽",
+    "瓷白发丝边框或无框极简风格",
+    '<div id="ins-border-swatches" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:9px;"></div>' +
+    '<div style="display:flex;gap:6px;align-items:center;margin-bottom:9px;flex-wrap:wrap;">' +
       '<label class="color-well-label"><input type="color" id="ins-border-picker" value="' + escHtml(bdHex) + '"/><span>自选边框色</span></label>' +
       '<button type="button" class="chip-btn" id="ins-border-none">无边框</button>' +
       '<button type="button" class="chip-btn" id="ins-border-clear">跟随默认</button>' +
     '</div>' +
     '<div style="display:flex;align-items:center;gap:8px;">' +
-      '<span class="ins-label" style="min-width:46px;">线宽</span>' +
-      '<input type="range" id="ins-border-w" min="1" max="5" step="0.5" value="' + (Number(st.borderWidth) || 1.5) + '" style="flex:1;accent-color:var(--ms-accent);"/>' +
-      '<span style="font-size:11.5px;min-width:30px;text-align:right;">' + (Number(st.borderWidth) || 1.5) + 'px</span>' +
+      '<span class="ins-label" style="min-width:42px;">线宽</span>' +
+      '<input type="range" id="ins-border-w" class="ms-range" min="1" max="5" step="0.5" value="' + (Number(st.borderWidth) || 1.5) + '" style="flex:1;"/>' +
+      '<span style="font-size:12px;min-width:34px;text-align:right;font-weight:700;">' + (Number(st.borderWidth) || 1.5) + 'px</span>' +
     '</div>',
     "st-border-section"
   );
   body.appendChild(bdSec);
   const bdSw = bdSec.querySelector("#ins-border-swatches");
-  BORDER_COLOR_SWATCHES.forEach((col) => {
+  PEAR_FRESH_SWATCHES.forEach((colObj) => {
     const b = document.createElement("button");
-    b.type = "button"; b.className = "swatch" + (st.border === col ? " active" : "");
-    b.style.background = col;
-    b.onclick = () => patchSelectedStyle({ border: col }, "修改边框颜色");
+    b.type = "button";
+    b.className = "swatch" + (st.border === colObj.value ? " active" : "");
+    b.style.background = colObj.value;
+    b.title = colObj.name;
+    b.onclick = () => patchSelectedStyle({ border: colObj.value }, "修改边框颜色");
     bdSw.appendChild(b);
   });
   bdSec.querySelector("#ins-border-picker").oninput = (e) => patchSelectedStyle({ border: e.target.value });
@@ -278,20 +362,22 @@ export function renderNodeStyleTab(body, doc) {
   bdSec.querySelector("#ins-border-clear").onclick = () => patchSelectedStyle({ border: "", borderWidth: "" }, "重置边框");
   bdSec.querySelector("#ins-border-w").oninput = (e) => patchSelectedStyle({ borderWidth: Number(e.target.value) });
 
-  // Section 4: Lead Icon + Edge Line + Branch Layout Override
+  // Lead Icon + Edge Line + Branch Layout Override
   const lineLabels = (MS.LayoutPresets && MS.LayoutPresets.LINE_LABELS) || { bezier: "曲线", straight: "直线", "elbow-round": "折线", none: "无连线" };
   const structLabels = (MS.LayoutPresets && MS.LayoutPresets.STRUCTURE_LABELS) || {};
-  const extraSec = buildSection("图标、连线与子分支结构",
-    '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px;">' +
-      '<span class="ins-label" style="min-width:58px;">前导图标</span>' +
-      '<button type="button" class="chip-btn" id="ins-pick-lead-icon">🎨 选择引导图标…</button>' +
+  const extraSec = buildSection(
+    "图标、连线与子分支结构",
+    "局部调整当前节点或所属子分支结构",
+    '<div class="ins-row" style="margin-bottom:8px;">' +
+      '<span class="ins-label" style="min-width:60px;">前导图标</span>' +
+      '<button type="button" class="chip-btn" id="ins-pick-lead-icon">' + svgIcon("sparkles", 13) + '<span>选择引导图标…</span></button>' +
     '</div>' +
-    '<div class="ins-row" style="margin-bottom:6px;">' +
-      '<span class="ins-label" style="min-width:58px;">连线样式</span>' +
+    '<div class="ins-row" style="margin-bottom:8px;">' +
+      '<span class="ins-label" style="min-width:60px;">连线样式</span>' +
       '<select id="ins-edge-style" class="field-input" style="flex:1;"></select>' +
     '</div>' +
-    '<div class="ins-row">' +
-      '<span class="ins-label" style="min-width:58px;">分支结构</span>' +
+    '<div class="ins-row" style="margin-bottom:0;">' +
+      '<span class="ins-label" style="min-width:60px;">分支结构</span>' +
       '<select id="ins-branch-layout" class="field-input" style="flex:1;"></select>' +
     '</div>'
   );

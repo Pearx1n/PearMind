@@ -14,6 +14,8 @@ let lastDefsSig = "";
 let lastGridSig = "";
 let lastSummariesSig = "";
 let lastAssocsSig = "";
+let lastMinimapTs = 0;
+let lastMinimapSig = "";
 
 export const rendererStats = {
   fullRebuilds: 0,
@@ -36,6 +38,11 @@ export function clearRenderCache() {
   lastGridSig = "";
   lastSummariesSig = "";
   lastAssocsSig = "";
+  lastMinimapSig = "";
+  ["nodes-layer", "edges-layer", "summaries-layer", "assocs-layer"].forEach((id) => {
+    const layer = el(id);
+    if (layer) layer.innerHTML = "";
+  });
 }
 
 function getWorldViewportRect() {
@@ -63,7 +70,7 @@ function computeVisualHash(info, isPrimarySel, isSelected, isSearchHit, isEditin
   return [
     n.title, info.depth, info.dir, info.w, info.h, info.shape, info.branchColor,
     st.fill || "", st.border || "", st.borderWidth || "", st.textColor || "",
-    st.fontSize || "", st.fontFamily || "", st.bold ? 1 : 0, st.italic ? 1 : 0,
+    st.fontSize || "", st.fontFamily || "", info.m.fontFamily || "", st.bold ? 1 : 0, st.italic ? 1 : 0,
     pal.id, isPrimarySel ? 1 : 0, isSelected ? 1 : 0, isSearchHit ? 1 : 0, isEditing ? 1 : 0,
     n.collapsed ? 1 : 0, (n.children && n.children.length) || 0,
     n.note ? 1 : 0, n.link || "", n.latex || "",
@@ -185,7 +192,8 @@ function buildNodeVisualChildren(info, palette, defs, isPrimarySel, isSelected, 
     "font-size": m.fontSize,
     "font-weight": m.fontWeight,
     "font-style": m.fontStyle || "normal",
-    "font-family": m.fontFamily
+    "font-family": m.fontFamily,
+    style: "font-family:" + m.fontFamily
   };
   if (state.editingNodeId === info.id) {
     textAttrs.opacity = "0";
@@ -206,8 +214,8 @@ function buildNodeVisualChildren(info, palette, defs, isPrimarySel, isSelected, 
   let badgeX = info.w - m.padX - 14;
   if (n.link) {
     const lg = svgEl("g", { "data-link-badge": info.id, style: "cursor:pointer;" });
-    lg.appendChild(svgEl("circle", { cx: badgeX + 7, cy: midRowY, r: 8, fill: "rgba(37,99,235,0.16)" }));
-    const lt = svgEl("text", { x: badgeX + 7, y: midRowY + 4, "text-anchor": "middle", "font-size": 10, fill: info.depth === 0 ? "#FFFFFF" : "#2563EB" });
+    lg.appendChild(svgEl("circle", { cx: badgeX + 7, cy: midRowY, r: 8, fill: "rgba(22,163,74,0.16)" }));
+    const lt = svgEl("text", { x: badgeX + 7, y: midRowY + 4, "text-anchor": "middle", "font-size": 10, fill: info.depth === 0 ? "#FFFFFF" : "#16A34A" });
     lt.textContent = "↗"; lg.appendChild(lt); g.appendChild(lg); badgeX -= 18;
   }
   if (n.note) {
@@ -254,7 +262,11 @@ export function renderCanvas(opts) {
   syncSelection(doc);
   applySettingsToDom();
 
-  const layout = MS.LayoutEngine.computeLayout(doc, state.settings.customLayouts, state.settings.customPalettes);
+  const layout = MS.LayoutEngine.computeLayout(doc, state.settings.customLayouts, state.settings.customPalettes, {
+    degradedViewport: !!(state.scheduler.effectiveDegraded && state.isDraggingNode),
+    prevLayout: hooks.lastLayout,
+    draggedTopIds: state.draggingTopIds
+  });
   hooks.lastLayout = layout;
   const palette = layout.palette;
   const bgColor = doc.customBackground || palette.bg;
@@ -453,8 +465,8 @@ export function renderCanvas(opts) {
   }
 
   applyViewportTransform();
-  if (!state.scheduler.effectiveDegraded && !(state.isDraggingNode && layout.nodes.length > 350)) {
-    renderMinimap(layout);
+  if (!state.scheduler.effectiveDegraded && !state.isDraggingNode) {
+    renderMinimap(layout, false);
   }
   hooks.updateFloatingBar();
   rendererStats.lastRenderMs = performance.now() - t0;
@@ -467,11 +479,19 @@ export function applyViewportTransform() {
   if (zl) zl.textContent = Math.round(state.zoom * 100) + "%";
 }
 
-export function renderMinimap(layout) {
+export function renderMinimap(layout, force) {
   const mmBox = el("minimap-box");
   if (!mmBox) return;
   mmBox.classList.toggle("hidden", !state.showMinimap || state.viewMode === "outline");
   if (!state.showMinimap || !layout || state.scheduler.effectiveDegraded) return;
+  const now = performance.now();
+  if (!force && (state.isDraggingNode || now - lastMinimapTs < 150)) return;
+  const sig = layout.nodes.length + "|" + Math.round(layout.bounds.minX) + "," + Math.round(layout.bounds.minY) + "," +
+    Math.round(layout.bounds.width) + "|" + state.selectedIds.join(",") + "|" +
+    Math.round(state.panX) + "," + Math.round(state.panY) + "," + state.zoom.toFixed(2);
+  if (!force && sig === lastMinimapSig) return;
+  lastMinimapTs = now;
+  lastMinimapSig = sig;
   const mm = el("minimap-svg");
   const b = layout.bounds;
   mm.setAttribute("viewBox", b.minX + " " + b.minY + " " + b.width + " " + b.height);
@@ -501,7 +521,7 @@ export function renderMinimap(layout) {
 
 export function animateViewportTo(targetPanX, targetPanY, targetZoom, immediate) {
   if (viewportAnimFrame) { cancelAnimationFrame(viewportAnimFrame); viewportAnimFrame = null; }
-  const isSelfTest = window.location.search.indexOf("selftest=1") >= 0 || window.location.search.indexOf("bench1000=1") >= 0;
+  const isSelfTest = window.location.search.indexOf("selftest=1") >= 0;
   const smooth = !immediate && !isSelfTest && state.settings.animationsEnabled !== false && state.settings.smoothViewportAnim !== false;
   if (!smooth) {
     state.panX = targetPanX; state.panY = targetPanY; state.zoom = targetZoom;

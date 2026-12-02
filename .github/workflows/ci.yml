@@ -40,9 +40,12 @@ jobs:
             build/packages
           key: ${{ runner.os }}-pearmind-${{ hashFiles('Cargo.toml', 'crates/*/Cargo.toml', 'VERSION') }}
 
-      - name: Verify Frontend ES Modules Line Budget (<= 800 lines)
+      - name: Verify Frontend ES Modules, OpenDesign CSS & Security Gates
         shell: pwsh
         run: |
+          if (-not (Test-Path "DESIGN.md") -or -not (Test-Path "src\www\css\tokens.css")) {
+            throw "Missing DESIGN.md or src\www\css\tokens.css"
+          }
           $over = Get-ChildItem "src\www\js\*.js" | ForEach-Object {
             $cnt = (Get-Content $_.FullName).Count
             if ($cnt -gt 800) { "$($_.Name): $cnt lines" }
@@ -50,6 +53,10 @@ jobs:
           if ($over) {
             throw "Frontend JS file exceeds 800 lines:`n$($over -join "`n")"
           }
+          $badCss = Select-String -Path "src\www\css\*.css" -Pattern "#2563[Ee][Bb]|rgba\(37,\s*99,\s*235|rgba\(15,\s*23,\s*42"
+          if ($badCss) { throw "OpenDesign CSS compliance failed in CSS files" }
+          $badJs = Select-String -Path "src\www\js\*.js" -Pattern "ins-section|ins-title|trustedRawHtml"
+          if ($badJs) { throw "Legacy ins-* or trustedRawHtml detected in JS files" }
 
       - name: Build, Package & Run Full Automated Verification
         shell: pwsh
@@ -65,4 +72,3 @@ jobs:
             dist/PearMind-Win11-Portable-*-x64.exe
             dist/PearMind-Win11-Portable-*-x64.zip
             dist/CHECKSUMS-MD5-*.txt
-            build/*report*.json

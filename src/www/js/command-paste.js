@@ -1,7 +1,8 @@
-/* Paste Mindmap Command Parser & Modal (Requirement 3: Indent / Markdown / OPML / FreeMind) */
+/* Paste Mindmap Command Parser & Modal (Indent / Markdown / OPML / FreeMind) */
 import { el, state, hooks, activeDoc, findNodeInDoc, markNodesCreated, recordUndo, setSelection, showToast } from "./state.js";
 import { openModal, closeModal, escHtml } from "./modals-core.js";
 import { fitToView } from "./renderer.js";
+import { svgIcon } from "./icons-svg.js";
 
 const MS = (window.MS = window.MS || {});
 
@@ -41,7 +42,7 @@ function detectFormat(trimmed) {
   const lines = trimmed.split(/\r?\n/);
   let mdCount = 0;
   for (let i = 0; i < Math.min(lines.length, 40); i++) {
-    if (/^\s*#{1,6}/.test(lines[i])) mdCount++;
+    if (/^\s*#{1,6}\s+\S/.test(lines[i])) mdCount++;
   }
   return mdCount > 0 ? "markdown" : "indent";
 }
@@ -57,7 +58,9 @@ function parseOpmlOrMm(text, kind) {
   const topNodes = kind === "opml"
     ? Array.from(doc.querySelectorAll("body > outline"))
     : Array.from(doc.querySelectorAll("map > node"));
-  const roots = topNodes.length ? topNodes : Array.from(doc.querySelectorAll(tagName)).slice(0, 1);
+  const roots = topNodes.length
+    ? topNodes
+    : Array.from(doc.querySelectorAll(tagName)).filter((nodeEl) => !nodeEl.parentElement || nodeEl.parentElement.tagName.toLowerCase() !== tagName);
   if (!roots.length) {
     errors.push({ line: 1, reason: "未检测到有效的 " + tagName + " 节点标签" });
     return { format: kind, root: null, nodeCount: 0, maxDepth: 0, errors };
@@ -186,14 +189,14 @@ function parseIndentOutline(lines) {
     }
 
     const node = makeCmdNode(label);
+    const matchedExistingLevel = stack.some((item) => item.indent === indent);
     let poppedHigher = false;
     while (stack.length && stack[stack.length - 1].indent >= indent) {
       stack.pop();
       poppedHigher = true;
     }
     if (stack.length && poppedHigher && stack[stack.length - 1].indent < indent) {
-      const exactOnStack = stack.some((item) => item.indent === indent);
-      if (!exactOnStack && indent > 0) {
+      if (!matchedExistingLevel && indent > 0) {
         errors.push({
           line: lineNo,
           reason: "缩进宽度 (" + indent + ") 与已有层级不对齐，已挂载到“" + String(stack[stack.length - 1].node.title || "").slice(0, 12) + "”"
@@ -248,14 +251,14 @@ const SAMPLES = {
 export function openCommandPasteModal(initialText) {
   const body =
     '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">' +
-      '<button type="button" class="btn-outline" id="cmd-sample-indent" style="font-size:11.5px;padding:4px 9px;">缩进示例</button>' +
-      '<button type="button" class="btn-outline" id="cmd-sample-md" style="font-size:11.5px;padding:4px 9px;">Markdown 示例</button>' +
-      '<button type="button" class="btn-outline" id="cmd-sample-opml" style="font-size:11.5px;padding:4px 9px;">OPML 示例</button>' +
-      '<button type="button" class="btn-outline" id="cmd-sample-mm" style="font-size:11.5px;padding:4px 9px;">FreeMind 示例</button>' +
-      '<button type="button" class="btn-outline" id="cmd-sample-clear" style="font-size:11.5px;padding:4px 9px;">清空</button>' +
+      '<button type="button" class="chip-btn" id="cmd-sample-indent">缩进示例</button>' +
+      '<button type="button" class="chip-btn" id="cmd-sample-md">Markdown 示例</button>' +
+      '<button type="button" class="chip-btn" id="cmd-sample-opml">OPML 示例</button>' +
+      '<button type="button" class="chip-btn" id="cmd-sample-mm">FreeMind 示例</button>' +
+      '<button type="button" class="chip-btn" id="cmd-sample-clear">清空</button>' +
     '</div>' +
     '<div id="cmd-paste-preview" class="cmd-preview-bar">识别格式：待输入</div>' +
-    '<textarea id="cmd-paste-input" class="field-input" rows="11" style="width:100%;font-family:Consolas,monospace;font-size:12.5px;line-height:1.5;resize:vertical;" placeholder="直接粘贴 Tab/空格缩进大纲、Markdown # 标题大纲、OPML 或 FreeMind XML...">' +
+    '<textarea id="cmd-paste-input" class="field-input" rows="11" style="width:100%;font-family:var(--ms-font-mono);font-size:12.5px;line-height:1.5;resize:vertical;" placeholder="直接粘贴 Tab/空格缩进大纲、Markdown # 标题大纲、OPML 或 FreeMind XML...">' +
       escHtml(initialText || "") +
     '</textarea>' +
     '<label style="display:flex;align-items:center;gap:6px;margin-top:8px;font-size:12px;color:var(--ms-text-muted);cursor:pointer;">' +
@@ -306,8 +309,8 @@ export function openCommandPasteModal(initialText) {
 
   openModal("粘贴思维导图命令（Ctrl+Shift+V）", body, [
     { label: "取消" },
-    { label: "✨ 生成导图 (Ctrl+Enter)", primary: true, autoClose: false, onClick: applyGeneration }
-  ], { trustedRawHtml: true });
+    { label: "生成导图 (Ctrl+Enter)", primary: true, autoClose: false, onClick: applyGeneration }
+  ]);
 
   const refreshPreview = () => {
     const inp = el("cmd-paste-input");
@@ -320,8 +323,9 @@ export function openCommandPasteModal(initialText) {
       '<span>格式：<strong>' + escHtml(FORMAT_LABELS[lastParsed.format] || lastParsed.format) + '</strong></span>' +
       '<span>有效节点：<strong>' + lastParsed.nodeCount + '</strong> 个</span>' +
       '<span>最大层级：<strong>' + lastParsed.maxDepth + '</strong> 级</span>' +
-      '<span style="color:' + (warnCount ? "#D97706" : "#16A34A") + ';font-weight:700;">' +
-        (warnCount ? "⚠️ 异常提示 " + warnCount + " 行（其余节点仍可正常生成）" : "✅ 语法完整") +
+      '<span style="display:inline-flex;align-items:center;gap:4px;color:' + (warnCount ? "var(--ms-warn)" : "var(--ms-accent)") + ';font-weight:700;">' +
+        svgIcon(warnCount ? "alert" : "check", 13) +
+        (warnCount ? "异常提示 " + warnCount + " 行（其余节点仍可正常生成）" : "语法完整") +
       '</span>';
 
     if (warnCount) {

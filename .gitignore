@@ -4,5 +4,9 @@
 /rust_out.exe
 *.pdb
 *.log
+perf-report.md
+*-report.json
+bench-*.mind
+/其他/
 .DS_Store
 Thumbs.db

@@ -114,6 +114,15 @@ export const SHORTCUT_LABELS = {
   toggleTask: "切换任务复选框"
 };
 
+export const PEAR_FRESH_SWATCHES = [
+  { name: "梨想深绿", value: "#163020" },
+  { name: "薄荷主绿", value: "#16A34A" },
+  { name: "鲜梨青柠", value: "#84CC16" },
+  { name: "浅薄荷青", value: "#86EFAC" },
+  { name: "冷静暖灰", value: "#64748B" },
+  { name: "纯净瓷白", value: "#FFFFFF" }
+];
+
 export const DOPAMINE_FILL_SWATCHES = [
   { name: "多巴胺玫红", value: "#FF5D8F" },
   { name: "活力维C橙", value: "#FF7A00" },
@@ -147,17 +156,19 @@ export const NODE_GRADIENT_PRESETS = [
 ];
 
 export const TEXT_COLOR_SWATCHES = [
-  "#0F172A", "#FFFFFF", "#14532D", "#1E40AF", "#6B21A8",
-  "#BE123C", "#C2410C", "#FF006E", "#4361EE", "#475569"
+  "#163020", "#FFFFFF", "#16A34A", "#15803D", "#64748B",
+  "#D97706", "#EF4444", "#0D9488", "#84CC16", "#334155"
 ];
 
 export const BORDER_COLOR_SWATCHES = [
-  "transparent", "#CBD5E1", "#16A34A", "#2EC4B6", "#00BBF9",
-  "#4361EE", "#8338EC", "#FF5D8F", "#FF7A00", "#0F172A"
+  "transparent", "#BBE7C6", "#16A34A", "#84CC16", "#0D9488",
+  "#64748B", "#D97706", "#EF4444", "#163020", "#CBD5E1"
 ];
 
 export const state = {
-  appVersion: "2.7.0",
+  appVersion: "2.7.1",
+  bootStartMs: performance.now(),
+  bootElapsedMs: 0,
   docs: [],
   activeDocIdx: 0,
   selectedId: null,
@@ -165,6 +176,7 @@ export const state = {
   floatingBarVisible: false,
   floatingBarOpen: false,
   isDraggingNode: false,
+  draggingTopIds: [],
   toolMode: "select",
   editingNodeId: null,
   justCreatedIds: {},
@@ -180,7 +192,8 @@ export const state = {
   inspectorOpen: true,
   fileSidebarOpen: false,
   compareOpen: false,
-  compareDocIdx: -1,
+  compareDocIdx: 0,
+  compareSide: "right",
   currentFolder: "",
   pinnedFolders: [],
   folderFiles: [],
@@ -277,12 +290,12 @@ export function showToast(msg) {
   hooks.toastTimer = setTimeout(() => t.classList.remove("show"), 2200);
 }
 
-export function findNodeAndParent(root, id, parent) {
+export function findNodeAndParent(root, id, parent, depth = 0) {
   if (!root) return null;
-  if (root.id === id) return { node: root, parent: parent || null };
+  if (root.id === id) return { node: root, parent: parent || null, depth };
   if (root.children) {
     for (let i = 0; i < root.children.length; i++) {
-      const res = findNodeAndParent(root.children[i], id, root);
+      const res = findNodeAndParent(root.children[i], id, root, depth + 1);
       if (res) return res;
     }
   }
@@ -291,15 +304,23 @@ export function findNodeAndParent(root, id, parent) {
 
 export function findNodeInDoc(doc, id) {
   if (!doc || !id) return null;
-  const inTree = findNodeAndParent(doc.root, id, null);
+  const inTree = findNodeAndParent(doc.root, id, null, 0);
   if (inTree) return inTree;
   const sums = doc.summaries || [];
   for (let i = 0; i < sums.length; i++) {
     if (sums[i].summaryNode && sums[i].summaryNode.id === id) {
-      return { node: sums[i].summaryNode, parent: null, isSummary: true };
+      return { node: sums[i].summaryNode, parent: null, depth: 1, isSummary: true };
     }
   }
   return null;
+}
+
+export function countDocNodes(root) {
+  if (!root) return 0;
+  let c = 1;
+  const ch = root.children || [];
+  for (let i = 0; i < ch.length; i++) c += countDocNodes(ch[i]);
+  return c;
 }
 
 export function findAncestors(root, targetId, path) {
@@ -347,8 +368,10 @@ export function scheduleAutoSave() {
 export function recordUndo(actionLabel) {
   const entry = activeEntry();
   if (!entry) return;
+  const nCount = countDocNodes(entry.doc && entry.doc.root);
+  const maxUndo = nCount >= 250 ? 25 : 60;
   entry.undo.push({ label: actionLabel || "编辑导图", snapshot: cloneDoc(entry.doc) });
-  if (entry.undo.length > 60) entry.undo.shift();
+  while (entry.undo.length > maxUndo) entry.undo.shift();
   entry.redo = [];
   entry.dirty = true;
   updateUndoStatusLabel();
