@@ -7,17 +7,18 @@ $Version = (Get-Content (Join-Path $Root "VERSION") -Raw).Trim()
 if (-not $Version) { throw "Missing VERSION file." }
 Write-Host "=== Building PearMind (梨想) v$Version (Rust x86_64-pc-windows-gnu) ==="
 
-$CargoBin = Join-Path $env:USERPROFILE ".cargo\bin"
-$LlvmBin = Join-Path $env:USERPROFILE ".rustup\toolchains\stable-x86_64-pc-windows-gnu\lib\rustlib\x86_64-pc-windows-gnu\bin"
+$CargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE ".cargo" }
+$RustupHome = if ($env:RUSTUP_HOME) { $env:RUSTUP_HOME } else { Join-Path $env:USERPROFILE ".rustup" }
+$CargoBin = Join-Path $CargoHome "bin"
+$LlvmBin = Join-Path $RustupHome "toolchains\stable-x86_64-pc-windows-gnu\lib\rustlib\x86_64-pc-windows-gnu\bin"
 $GccLdBin = Join-Path $LlvmBin "gcc-ld"
-$SelfContainedBin = Join-Path $LlvmBin "self-contained"
-$env:PATH = "$CargoBin;$LlvmBin;$GccLdBin;$SelfContainedBin;$env:PATH"
+$env:PATH = "$CargoBin;$LlvmBin;$GccLdBin;$env:PATH"
 
 if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
     throw "Rust cargo not found in $CargoBin. Please install rustup stable-x86_64-pc-windows-gnu."
 }
 
-$GnullvmLib = Join-Path $env:USERPROFILE ".rustup\toolchains\stable-x86_64-pc-windows-gnu\lib\rustlib\x86_64-pc-windows-gnullvm\lib\self-contained\crt2.o"
+$GnullvmLib = Join-Path $RustupHome "toolchains\stable-x86_64-pc-windows-gnu\lib\rustlib\x86_64-pc-windows-gnullvm\lib\self-contained\crt2.o"
 if (-not (Test-Path $GnullvmLib)) {
     Write-Host "Installing x86_64-pc-windows-gnullvm target and rust-mingw..."
     rustup target add x86_64-pc-windows-gnullvm
