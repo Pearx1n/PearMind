@@ -1,4 +1,4 @@
-/* PearMind v2.7.1 Automated Feature Verification & 1000-Node Soak Benchmark Engine */
+/* PearMind v2.7.2 Automated Feature Verification & 1000-Node Soak Benchmark Engine */
 const MS = (window.MS = window.MS || {});
 
   const nextRaf = () => new Promise((r) => requestAnimationFrame(r));
@@ -458,6 +458,103 @@ const MS = (window.MS = window.MS || {});
       MS.Modals.closeModal();
       assert("v271_settings_always_visible_and_perf_overflow", setEntriesVisible && noSetOverflow,
         "entries=" + setEntriesVisible + ", noOverflow=" + noSetOverflow + ", cw=" + (setContentEl && setContentEl.clientWidth) + ", sw=" + (setContentEl && setContentEl.scrollWidth));
+
+      // V27-13: v2.7.2 Undo Limit (10/30/50, Default 30) & History Panel, Window Zoom IPC & UI Font Size
+      const origV272Settings = JSON.parse(JSON.stringify(MS.App.state.settings));
+      try {
+        MS.App.state.settings.uiFontSize = 14;
+        MS.App.state.settings.windowZoomPercent = 100;
+        MS.App.applySettingsToDom();
+        delete MS.App.state.settings.undoHistoryLimit;
+        const defaultLimIs30 = MS.App.getUndoLimit() === 30;
+        MS.App.state.settings.undoHistoryLimit = 30;
+
+        MS.App.openDocInTab(MS.Templates[MS.Templates.length - 1].build(), null);
+        const d272 = MS.App.getActiveDoc();
+        const e272 = MS.App.state.docs[MS.App.state.activeDocIdx];
+        for (let i = 0; i < 35; i++) {
+          MS.App.recordUndo("变更_" + i);
+          d272.root.title = "节点_" + i;
+        }
+        const cap30Ok = e272.undo.length === 30;
+        const pill30Txt = (document.getElementById("undo-status-label") && document.getElementById("undo-status-label").textContent) || "";
+
+        document.getElementById("undo-status-label").click();
+        await nextRaf();
+        const histModalRows30 = document.querySelectorAll("#modal-body .undo-history-item").length;
+        const step3Btn = document.querySelector('#modal-body [data-undo-steps="3"]');
+        if (step3Btn) step3Btn.click();
+        await nextRaf();
+        const afterUndoDoc = MS.App.getActiveDoc();
+        const multiUndoOk = e272.undo.length === 27 && !!(afterUndoDoc && afterUndoDoc.root && afterUndoDoc.root.title === "节点_31");
+
+        MS.App.openSettingsModalTo("general");
+        const sgUndoSel = document.getElementById("sg-undo-limit");
+        if (sgUndoSel) { sgUndoSel.value = "10"; sgUndoSel.dispatchEvent(new Event("change", { bubbles: true })); }
+        document.querySelector("#modal-footer .primary-btn").click();
+        await nextRaf();
+        const trim10Ok = MS.App.getUndoLimit() === 10 && e272.undo.length === 10;
+
+        MS.App.openSettingsModalTo("general");
+        const sgUndoSel2 = document.getElementById("sg-undo-limit");
+        if (sgUndoSel2) { sgUndoSel2.value = "50"; sgUndoSel2.dispatchEvent(new Event("change", { bubbles: true })); }
+        document.querySelector("#modal-footer .primary-btn").click();
+        await nextRaf();
+        for (let i = 0; i < 55; i++) {
+          MS.App.recordUndo("扩展_" + i);
+          MS.App.getActiveDoc().root.title = "扩展_" + i;
+        }
+        const cap50Ok = e272.undo.length === 50;
+        document.getElementById("undo-status-label").click();
+        await nextRaf();
+        const histModalRows50 = document.querySelectorAll("#modal-body .undo-history-item").length;
+        MS.Modals.closeModal();
+
+        const z115 = await MS.Host.request("window.setZoom", { percent: 115 });
+        const z100 = await MS.Host.request("window.setZoom", { percent: 100 });
+        const zoomIpcOk = !!(z115 && z115.ok && Math.round(z115.percent) === 115 && z100 && z100.ok && Math.round(z100.percent) === 100);
+
+        MS.App.openSettingsModalTo("general");
+        const sgFs = document.getElementById("sg-ui-font-size");
+        if (sgFs) { sgFs.value = "16"; sgFs.dispatchEvent(new Event("change", { bubbles: true })); }
+        await nextRaf();
+        const rootCs = getComputedStyle(document.documentElement);
+        const fs16Var = rootCs.getPropertyValue("--ms-ui-font-size").trim();
+        const delta16Var = rootCs.getPropertyValue("--ms-font-delta").trim();
+        const setBodyEl = document.getElementById("set-content");
+        const fs16NoOverflow = !!(setBodyEl && setBodyEl.scrollWidth <= setBodyEl.clientWidth + 2);
+        if (sgFs) { sgFs.value = "12"; sgFs.dispatchEvent(new Event("change", { bubbles: true })); }
+        await nextRaf();
+        const fs12Var = rootCs.getPropertyValue("--ms-ui-font-size").trim();
+        document.querySelector("#modal-footer .secondary-btn").click();
+        await nextRaf();
+        const fsRevertVar = getComputedStyle(document.documentElement).getPropertyValue("--ms-ui-font-size").trim();
+
+        MS.App.runSearch("撤销历史");
+        const searchUndoHit = (MS.App.state.settingSearchMatches || []).some((m) => m.ctrlId === "sg-undo-limit");
+        MS.App.runSearch("全局窗口缩放");
+        const searchZoomHit = (MS.App.state.settingSearchMatches || []).some((m) => m.ctrlId === "sg-window-zoom");
+        MS.App.runSearch("软件页面界面字号");
+        const searchFontHit = (MS.App.state.settingSearchMatches || []).some((m) => m.ctrlId === "sg-ui-font-size");
+        MS.App.runSearch("");
+
+        assert("v272_undo_limit_window_zoom_and_ui_font_size",
+          defaultLimIs30 && cap30Ok && pill30Txt.indexOf("(30/30)") > 0 &&
+          histModalRows30 === 30 && multiUndoOk && trim10Ok && cap50Ok && histModalRows50 === 50 &&
+          zoomIpcOk && fs16Var === "16px" && delta16Var === "2px" && fs16NoOverflow &&
+          fs12Var === "12px" && fsRevertVar === "14px" && searchUndoHit && searchZoomHit && searchFontHit,
+          "def30=" + defaultLimIs30 + ", cap30=" + cap30Ok + ", pill=" + pill30Txt +
+          ", rows30=" + histModalRows30 + ", multi=" + multiUndoOk + ", trim10=" + trim10Ok +
+          ", cap50=" + cap50Ok + ", rows50=" + histModalRows50 + ", zoomOk=" + zoomIpcOk +
+          ", fs16=" + fs16Var + ", ov16=" + fs16NoOverflow + ", fs12=" + fs12Var + ", rev=" + fsRevertVar +
+          ", srch=" + searchUndoHit + "/" + searchZoomHit + "/" + searchFontHit);
+      } finally {
+        MS.Modals.closeModal();
+        MS.App.state.settings = origV272Settings;
+        MS.App.applySettingsToDom();
+        MS.App.trimUndoStacks();
+        try { await MS.Host.request("window.setZoom", { percent: 100 }); } catch (_) {}
+      }
     } finally {
       for (const td of tempDirs) {
         try { await MS.Host.request("selftest.tempDir", { action: "cleanup", path: td }); } catch (_) {}

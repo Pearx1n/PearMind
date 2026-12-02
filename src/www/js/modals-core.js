@@ -5,6 +5,7 @@ import { svgIcon } from "./icons-svg.js";
 const MS = (window.MS = window.MS || {});
 
 let modalKeyHandler = null;
+let modalCloseHandler = null;
 
 export function escHtml(s) {
   return String(s == null ? "" : s)
@@ -32,6 +33,9 @@ export function closeModal() {
     window.removeEventListener("keydown", modalKeyHandler, true);
     modalKeyHandler = null;
   }
+  const onClose = modalCloseHandler;
+  modalCloseHandler = null;
+  if (onClose) onClose();
 }
 
 export function openModal(title, bodyHtml, buttons, opts) {
@@ -39,6 +43,7 @@ export function openModal(title, bodyHtml, buttons, opts) {
     window.removeEventListener("keydown", modalKeyHandler, true);
     modalKeyHandler = null;
   }
+  modalCloseHandler = (opts && typeof opts.onClose === "function") ? opts.onClose : null;
   el("modal-title").textContent = title;
   const dlg = el("modal-dialog");
   if (dlg) dlg.classList.toggle("wide", !!(opts && opts.wide));

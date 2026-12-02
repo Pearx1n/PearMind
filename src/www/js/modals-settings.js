@@ -63,6 +63,9 @@ export function openSettingsModal(settings, defaultShortcuts, shortcutLabels, ct
   const working = Object.assign({
     uiThemeMode: "system",
     uiDensity: "normal",
+    uiFontSize: 14,
+    windowZoomPercent: 100,
+    undoHistoryLimit: 30,
     defaultLayoutId: "classic-bezier",
     defaultPaletteId: "fresh-pear",
     defaultShowGrid: true,
@@ -105,11 +108,25 @@ export function openSettingsModal(settings, defaultShortcuts, shortcutLabels, ct
   let pendingFocusId = ctx.focusControlId || "";
   let kbdFilter = "";
   let showKey = false;
+  const origZoom = Math.max(80, Math.min(150, Number(working.windowZoomPercent) || 100));
+  const rawOrigFs = Number(working.uiFontSize);
+  const origUiFs = [12, 13, 14, 15, 16].indexOf(rawOrigFs) >= 0 ? rawOrigFs : 14;
+  let saved = false;
 
   const body = openModal("梨想 PearMind 偏好设置中心",
     '<div class="settings-shell"><div class="settings-nav" id="set-nav"></div><div class="settings-content" id="set-content"></div></div>',
-    [{ label: "取消" }, { label: "保存并应用", primary: true, onClick: () => { if (onSave) onSave(working, false); } }],
-    { wide: true, noPad: true }
+    [{ label: "取消" }, { label: "保存并应用", primary: true, onClick: () => { saved = true; if (onSave) onSave(working, false); } }],
+    {
+      wide: true,
+      noPad: true,
+      onEscape: (_b, close) => close(),
+      onClose: () => {
+        if (!saved) {
+          if (ctx.onWindowZoomPreview) ctx.onWindowZoomPreview(origZoom);
+          if (ctx.onUiFontPreview) ctx.onUiFontPreview(origUiFs);
+        }
+      }
+    }
   );
 
   const navEl = body.querySelector("#set-nav");
@@ -152,6 +169,9 @@ export function openSettingsModal(settings, defaultShortcuts, shortcutLabels, ct
     if (activeTab === "general") {
       const layoutOpts = MS.LayoutPresets.list.map((l) => '<option value="' + escHtml(l.id) + '"' + (working.defaultLayoutId === l.id ? " selected" : "") + ">" + escHtml(l.name) + "</option>").join("");
       const palOpts = MS.PalettePresets.list.map((p) => '<option value="' + escHtml(p.id) + '"' + (working.defaultPaletteId === p.id ? " selected" : "") + ">" + escHtml(p.name) + "</option>").join("");
+      const zoomPct = Math.max(80, Math.min(150, Number(working.windowZoomPercent) || 100));
+      const uiFs = [12, 13, 14, 15, 16].indexOf(Number(working.uiFontSize)) >= 0 ? Number(working.uiFontSize) : 14;
+      const undoLim = [10, 30, 50].indexOf(Number(working.undoHistoryLimit)) >= 0 ? Number(working.undoHistoryLimit) : 30;
       contentEl.innerHTML = '<div class="settings-pane"><div class="settings-card"><h4>界面主题与视觉密度</h4>' +
         '<div class="field-row"><label>应用界面主题</label><select id="sg-theme" class="ctrl-select">' +
           '<option value="system"' + (working.uiThemeMode === "system" || !working.uiThemeMode ? " selected" : "") + ">跟随 Windows 系统深浅色（默认）</option>" +
@@ -163,6 +183,20 @@ export function openSettingsModal(settings, defaultShortcuts, shortcutLabels, ct
           '<option value="normal"' + (working.uiDensity !== "comfortable" ? " selected" : "") + ">标准紧凑</option>" +
           '<option value="comfortable"' + (working.uiDensity === "comfortable" ? " selected" : "") + ">宽松大触控</option>" +
         "</select></div></div>" +
+        '<div class="settings-card"><h4>界面缩放、字号与撤销历史</h4>' +
+        '<div class="field-row"><label for="sg-window-zoom">全局窗口缩放</label><div class="settings-zoom-ctrl"><input type="range" id="sg-window-zoom" class="ms-range" min="80" max="150" step="5" value="' + zoomPct + '" /><span id="sg-window-zoom-val" class="settings-val-pill">' + zoomPct + '%</span><button type="button" class="chip-btn" id="sg-window-zoom-reset">100%</button></div></div>' +
+        '<div class="field-row"><label for="sg-ui-font-size">软件页面字号</label><select id="sg-ui-font-size" class="ctrl-select">' +
+          '<option value="12"' + (uiFs === 12 ? " selected" : "") + ">12px（紧凑）</option>" +
+          '<option value="13"' + (uiFs === 13 ? " selected" : "") + ">13px（偏小）</option>" +
+          '<option value="14"' + (uiFs === 14 ? " selected" : "") + ">14px（标准 · 默认）</option>" +
+          '<option value="15"' + (uiFs === 15 ? " selected" : "") + ">15px（偏大）</option>" +
+          '<option value="16"' + (uiFs === 16 ? " selected" : "") + ">16px（大字号清晰）</option>" +
+        "</select></div>" +
+        '<div class="field-row"><label for="sg-undo-limit">撤销历史显示与保留上限</label><select id="sg-undo-limit" class="ctrl-select">' +
+          '<option value="10"' + (undoLim === 10 ? " selected" : "") + ">最近 10 步</option>" +
+          '<option value="30"' + (undoLim === 30 ? " selected" : "") + ">最近 30 步（默认）</option>" +
+          '<option value="50"' + (undoLim === 50 ? " selected" : "") + ">最近 50 步</option>" +
+        "</select></div></div>" +
         '<div class="settings-card"><h4>新建导图默认值与全局字体</h4>' +
         '<div class="field-row"><label>全局默认字体</label><select id="sg-quick-font" class="ctrl-select" style="max-width:250px;">' + buildFontOptionsHtml(working.defaultFontFamily) + "</select></div>" +
         '<div class="field-row"><label>默认布局预设</label><select id="sg-layout" class="ctrl-select">' + layoutOpts + "</select></div>" +
@@ -172,6 +206,24 @@ export function openSettingsModal(settings, defaultShortcuts, shortcutLabels, ct
       "</div></div>";
       contentEl.querySelector("#sg-theme").onchange = (e) => { working.uiThemeMode = e.target.value; };
       contentEl.querySelector("#sg-density").onchange = (e) => { working.uiDensity = e.target.value; };
+      const zoomSlider = contentEl.querySelector("#sg-window-zoom");
+      const zoomValEl = contentEl.querySelector("#sg-window-zoom-val");
+      const applyZoomPreview = (pct) => {
+        const clamped = Math.max(80, Math.min(150, Number(pct) || 100));
+        working.windowZoomPercent = clamped;
+        if (zoomSlider) zoomSlider.value = String(clamped);
+        if (zoomValEl) zoomValEl.textContent = clamped + "%";
+        if (ctx.onWindowZoomPreview) ctx.onWindowZoomPreview(clamped);
+      };
+      if (zoomSlider) zoomSlider.oninput = (e) => applyZoomPreview(e.target.value);
+      contentEl.querySelector("#sg-window-zoom-reset").onclick = () => applyZoomPreview(100);
+      contentEl.querySelector("#sg-ui-font-size").onchange = (e) => {
+        working.uiFontSize = Number(e.target.value) || 14;
+        if (ctx.onUiFontPreview) ctx.onUiFontPreview(working.uiFontSize);
+      };
+      contentEl.querySelector("#sg-undo-limit").onchange = (e) => {
+        working.undoHistoryLimit = Number(e.target.value) || 30;
+      };
       contentEl.querySelector("#sg-quick-font").onchange = (e) => {
         working.defaultFontFamily = e.target.value;
         if (ctx.applyDocFont) ctx.applyDocFont(working.defaultFontFamily);
@@ -426,7 +478,57 @@ export function openVisioViewerModal(opts) {
   renderPage(true);
 }
 
+function formatHistoryTime(ts) {
+  if (!ts) return "历史快照";
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return "历史快照";
+  const pad = (n) => (n < 10 ? "0" + n : String(n));
+  return pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
+}
+
+export function openUndoHistoryModal(undoList, limit, handlers) {
+  const h = handlers || {};
+  const rawLim = Number(limit);
+  const lim = (rawLim === 10 || rawLim === 30 || rawLim === 50) ? rawLim : 30;
+  const list = Array.isArray(undoList) ? undoList.slice(-lim) : [];
+  let rowsHtml = "";
+  if (!list.length) {
+    rowsHtml = '<div class="undo-history-empty">当前文档暂无可撤销历史记录</div>';
+  } else {
+    rowsHtml = '<div class="undo-history-list">';
+    for (let i = list.length - 1; i >= 0; i--) {
+      const item = list[i] || {};
+      const stepBack = list.length - i;
+      const lbl = item.label || "编辑导图";
+      rowsHtml += '<button type="button" class="undo-history-item" data-undo-steps="' + stepBack + '">' +
+        '<span class="undo-history-step">-' + stepBack + " 步</span>" +
+        '<span class="undo-history-label">' + escHtml(lbl) + "</span>" +
+        '<span class="undo-history-time">' + escHtml(formatHistoryTime(item.ts)) + "</span>" +
+        "</button>";
+    }
+    rowsHtml += "</div>";
+  }
+  const btns = [
+    { label: "调整步数上限", autoClose: false, onClick: () => { closeModal(); if (h.onOpenSettings) h.onOpenSettings(); } }
+  ];
+  if (list.length > 0) {
+    btns.push({ label: "撤销最近 1 步", primary: true, onClick: () => { if (h.onUndoSteps) h.onUndoSteps(1); } });
+  }
+  btns.push({ label: "关闭" });
+  const body = openModal("撤销历史记录（最近 " + lim + " 步）",
+    '<div class="undo-history-meta">当前已记录 ' + list.length + " / " + lim + " 步 · 点击任意步骤即可一键回退至该操作之前</div>" + rowsHtml,
+    btns
+  );
+  body.querySelectorAll("[data-undo-steps]").forEach((btn) => {
+    btn.onclick = () => {
+      const steps = Number(btn.getAttribute("data-undo-steps")) || 1;
+      closeModal();
+      if (h.onUndoSteps) h.onUndoSteps(steps);
+    };
+  });
+}
+
 MS.Modals = Object.assign(MS.Modals || {}, {
   openFirstLaunchModal, openStartupChoiceModal, openSettingsModal,
-  openContactModal, openPasteChoiceModal, openVisioViewerModal
+  openContactModal, openPasteChoiceModal, openVisioViewerModal, openUndoHistoryModal
 });

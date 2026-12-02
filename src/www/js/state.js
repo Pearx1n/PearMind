@@ -166,7 +166,7 @@ export const BORDER_COLOR_SWATCHES = [
 ];
 
 export const state = {
-  appVersion: "2.7.1",
+  appVersion: "2.7.2",
   bootStartMs: performance.now(),
   bootElapsedMs: 0,
   docs: [],
@@ -228,6 +228,9 @@ export const state = {
   settings: {
     uiThemeMode: "system",
     uiDensity: "normal",
+    uiFontSize: 14,
+    windowZoomPercent: 100,
+    undoHistoryLimit: 30,
     defaultLayoutId: "classic-bezier",
     defaultPaletteId: "fresh-pear",
     defaultShowGrid: true,
@@ -340,17 +343,36 @@ export function isDescendant(root, ancId, targetId) {
   return anc ? !!findNodeAndParent(anc.node, targetId) : false;
 }
 
+export function getUndoLimit() {
+  const raw = Number(state.settings && state.settings.undoHistoryLimit);
+  return (raw === 10 || raw === 30 || raw === 50) ? raw : 30;
+}
+
+export function trimUndoStacks(limit) {
+  const raw = Number(limit);
+  const max = (raw === 10 || raw === 30 || raw === 50) ? raw : getUndoLimit();
+  (state.docs || []).forEach((d) => {
+    if (d && Array.isArray(d.undo) && d.undo.length > max) {
+      d.undo.splice(0, d.undo.length - max);
+    }
+  });
+  updateUndoStatusLabel();
+}
+
 export function updateUndoStatusLabel() {
   const entry = activeEntry();
   const pill = el("undo-status-label");
   if (!pill) return;
+  const limit = getUndoLimit();
   if (entry && entry.undo.length) {
     const top = entry.undo[entry.undo.length - 1];
     const lbl = (top && top.label) || "上一步修改";
-    pill.textContent = "可撤销：" + lbl;
+    pill.textContent = "可撤销：" + lbl + " (" + entry.undo.length + "/" + limit + ")";
+    pill.title = "点击查看最近 " + limit + " 步撤销历史（Ctrl+Z 撤销一步）";
     pill.classList.add("has-undo");
   } else {
-    pill.textContent = "可撤销：无";
+    pill.textContent = "可撤销：无 (0/" + limit + ")";
+    pill.title = "撤销历史记录（当前上限 " + limit + " 步，点击查看）";
     pill.classList.remove("has-undo");
   }
 }
@@ -368,9 +390,8 @@ export function scheduleAutoSave() {
 export function recordUndo(actionLabel) {
   const entry = activeEntry();
   if (!entry) return;
-  const nCount = countDocNodes(entry.doc && entry.doc.root);
-  const maxUndo = nCount >= 250 ? 25 : 60;
-  entry.undo.push({ label: actionLabel || "编辑导图", snapshot: cloneDoc(entry.doc) });
+  const maxUndo = getUndoLimit();
+  entry.undo.push({ label: actionLabel || "编辑导图", snapshot: cloneDoc(entry.doc), ts: Date.now() });
   while (entry.undo.length > maxUndo) entry.undo.shift();
   entry.redo = [];
   entry.dirty = true;
@@ -378,20 +399,28 @@ export function recordUndo(actionLabel) {
   scheduleAutoSave();
 }
 
-export function undo() {
+export function undoSteps(count) {
   const entry = activeEntry();
-  if (!entry || !entry.undo.length) return false;
-  const item = entry.undo.pop();
-  const prevDoc = item && item.snapshot ? item.snapshot : item;
-  const label = (item && item.label) || "编辑导图";
-  entry.redo.push({ label, snapshot: cloneDoc(entry.doc) });
-  entry.doc = prevDoc;
+  const n = Math.max(0, Math.min(Math.floor(Number(count) || 0), (entry && entry.undo.length) || 0));
+  if (!entry || n <= 0) return 0;
+  let lastLabel = "编辑导图";
+  for (let i = 0; i < n; i++) {
+    const item = entry.undo.pop();
+    const prevDoc = item && item.snapshot ? item.snapshot : item;
+    lastLabel = (item && item.label) || "编辑导图";
+    entry.redo.push({ label: lastLabel, snapshot: cloneDoc(entry.doc), ts: Date.now() });
+    entry.doc = prevDoc;
+  }
   entry.dirty = true;
   syncSelection(entry.doc);
   hooks.renderAll();
   scheduleAutoSave();
-  showToast("已撤销：" + label);
-  return true;
+  showToast(n === 1 ? ("已撤销：" + lastLabel) : ("已连续撤销 " + n + " 步（回退至「" + lastLabel + "」前）"));
+  return n;
+}
+
+export function undo() {
+  return undoSteps(1) > 0;
 }
 
 export function redo() {
@@ -400,7 +429,9 @@ export function redo() {
   const item = entry.redo.pop();
   const nextDoc = item && item.snapshot ? item.snapshot : item;
   const label = (item && item.label) || "编辑导图";
-  entry.undo.push({ label, snapshot: cloneDoc(entry.doc) });
+  entry.undo.push({ label, snapshot: cloneDoc(entry.doc), ts: Date.now() });
+  const maxUndo = getUndoLimit();
+  while (entry.undo.length > maxUndo) entry.undo.shift();
   entry.doc = nextDoc;
   entry.dirty = true;
   syncSelection(entry.doc);
@@ -499,6 +530,14 @@ export function resolveUiDark(palette) {
   return !!(state.systemDark || mediaDark);
 }
 
+export function applyUiFontVars(sz) {
+  const rawFs = Number(sz);
+  const uiFs = [12, 13, 14, 15, 16].indexOf(rawFs) >= 0 ? rawFs : 14;
+  document.documentElement.style.setProperty("--ms-ui-font-size", uiFs + "px");
+  document.documentElement.style.setProperty("--ms-font-delta", (uiFs - 14) + "px");
+  return uiFs;
+}
+
 export function applySettingsToDom() {
   const s = state.settings || {};
   document.body.classList.toggle("ui-comfortable", s.uiDensity === "comfortable");
@@ -506,6 +545,7 @@ export function applySettingsToDom() {
   document.body.classList.remove("anim-fast", "anim-relaxed");
   if (s.animationSpeed === "fast") document.body.classList.add("anim-fast");
   else if (s.animationSpeed === "relaxed") document.body.classList.add("anim-relaxed");
+  applyUiFontVars(s.uiFontSize);
 }
 
 export function markNodesCreated(ids) {
@@ -519,6 +559,7 @@ export function markNodesCreated(ids) {
 }
 
 export function persistSettings() {
+  if (location.search.indexOf("selftest=1") >= 0) return;
   Host.send("settings.save", { settings: state.settings });
 }
 

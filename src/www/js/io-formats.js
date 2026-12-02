@@ -37,7 +37,7 @@ export function genId(prefix) {
 
   // --- EXPORT ---
   function toMindSpaceJson(doc) {
-    const ver = (MS.App && MS.App.state && MS.App.state.appVersion) || "2.7.1";
+    const ver = (MS.App && MS.App.state && MS.App.state.appVersion) || "2.7.2";
     return JSON.stringify({
       format: "pearmind",
       version: ver + "-win11",

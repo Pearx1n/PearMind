@@ -48,6 +48,8 @@
   /* Fonts & Motion */
   --ms-font: "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif;
   --ms-font-mono: "JetBrains Mono", "Consolas", monospace;
+  --ms-ui-font-size: 14px;
+  --ms-font-delta: 0px;
   --ms-anim-node-dur: 420ms;
   --ms-anim-ui-dur: 190ms;
 }

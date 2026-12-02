@@ -15,6 +15,9 @@ const MS = (window.MS = window.MS || {});
 const SETTING_SEARCH_ITEMS = [
   { tab: "general", ctrlId: "sg-theme", title: "界面主题外观（跟随系统 / 清新明亮 / 暗夜极光）", keys: "主题 深色 浅色 dark light theme system" },
   { tab: "general", ctrlId: "sg-density", title: "界面控件紧凑密度", keys: "紧凑 密度 density" },
+  { tab: "general", ctrlId: "sg-window-zoom", title: "全局窗口缩放比例（80% ~ 150%）", keys: "窗口 缩放 比例 zoom scale 全局" },
+  { tab: "general", ctrlId: "sg-ui-font-size", title: "软件页面界面字号（12px ~ 16px）", keys: "字号 界面字体 页面字体 大小 font size ui" },
+  { tab: "general", ctrlId: "sg-undo-limit", title: "撤销历史显示与保留上限（10 / 30 / 50 步）", keys: "撤销 历史 步数 上限 undo history limit" },
   { tab: "general", ctrlId: "sg-layout", title: "新建导图默认布局", keys: "布局 脑图 逻辑 组织图 layout" },
   { tab: "general", ctrlId: "sg-palette", title: "新建导图默认配色方案", keys: "配色 主题色 palette" },
   { tab: "general", ctrlId: "sg-grid", title: "默认显示背景网格", keys: "网格 参考线 grid" },

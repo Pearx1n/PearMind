@@ -4,10 +4,10 @@
   <p><strong>快使用梨想，把你的想法都展示出来吧！</strong></p>
   <p>使用 <strong>Rust 原生 Win32 + DWM + Edge WebView2</strong> 打造的清新轻量 Windows 11 桌面思维导图、大纲与 Visio 兼容创作套件</p>
   <p>
-    <img src="https://img.shields.io/badge/Version-v2.7.1-16A34A?style=flat-square" alt="Version v2.7.1" />
+    <img src="https://img.shields.io/badge/Version-v2.7.2-16A34A?style=flat-square" alt="Version v2.7.2" />
     <img src="https://img.shields.io/badge/Core-Rust%20Native-orange?style=flat-square" alt="Rust Native" />
     <img src="https://img.shields.io/badge/Platform-Windows%2011%20x64-0078D4?style=flat-square" alt="Windows 11 x64" />
-    <img src="https://img.shields.io/badge/Portable-2.50%20MB%20Single--EXE-10B981?style=flat-square" alt="2.50 MB Portable" />
+    <img src="https://img.shields.io/badge/Portable-2.51%20MB%20Single--EXE-10B981?style=flat-square" alt="2.51 MB Portable" />
     <img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="MIT License" />
   </p>
 </div>
@@ -20,8 +20,8 @@
 
 思维导图本该轻、快、好看，还不用交月费。梨想就是按这个做的：
 
-- 🪶 **轻到离谱**：便携单文件版只有 **2.50 MB**，双击秒开。不装 Electron 那套动辄百兆的浏览器内核，电脑里跑三个也不心疼。
-- ⚡ **快**：全栈 **Rust 原生**（Win32 + DWM + Edge WebView2），节点拖拽 **60fps** 跟手，改一个字不用等整图重画；发布前跑过 **66 项端到端自动化自检**。
+- 🪶 **轻到离谱**：便携单文件版只有 **2.51 MB**，双击秒开。不装 Electron 那套动辄百兆的浏览器内核，电脑里跑三个也不心疼。
+- ⚡ **快**：全栈 **Rust 原生**（Win32 + DWM + Edge WebView2），节点拖拽 **60fps** 跟手，改一个字不用等整图重画；发布前跑过 **69 项端到端自动化自检**。
 - 🎨 **好看**：**54 款布局**（脑图、逻辑图、组织架构、时间轴、鱼骨图、自由画布……）× **64 款配色**，还有多巴胺纯色和双色渐变，怎么搭都出片。
 - 🔌 **跟 Office 互通**：导图能直接导出标准 **Visio（`.vsdx`）** 文件，软件里还内置了 Visio 查看器，没装 Visio 也能打开、预览、一键转回可编辑导图。
 - 🔒 **离线优先**：LaTeX 公式、字体、贴纸全部离线可用，文件就存在你自己电脑上，不上传云端、不记账号。
@@ -39,21 +39,21 @@
 
 ---
 
-## 📦 安装包下载与 MD5 校验值 (`v2.7.1`)
+## 📦 安装包下载与 MD5 校验值 (`v2.7.2`)
 
-👉 **[前往 GitHub Releases 下载最新版本 (v2.7.1)](../../releases/latest)**
+👉 **[前往 GitHub Releases 下载最新版本 (v2.7.2)](../../releases/latest)**
 
 | 分发包文件名 | 说明与适用场景 | 文件大小 | MD5 校验值 | SHA256 校验值 |
 | --- | --- | --- | --- | --- |
-| **`PearMind-Win11-Setup-v2.7.1-x64.exe`** | **Windows 11 安装与升级向导**（极简一页安装、支持自动创建 `PearMind` 子目录，以及旧版升级 / 修复 / 卸载） | `5,058,048` B (`4.82 MB`) | `2D758D10EF0DD87010DEA2D046799031` | `B55E8F9092399D9EA4FE9759F55A92621443C5C8C0BC50F322A755363C025C5E` |
-| **`PearMind-Win11-Portable-v2.7.1-x64.exe`** | **单文件绿色免安装版**（零外部 DLL 静态依赖，任意目录双击直接运行） | `2,620,928` B (`2.50 MB`) | `80E6D539A1DBEAC2136E1B5F559D1B8C` | `59AE26C4549700B937B35A9A5D8DDDDA5648EF20F7E8600A0CDB8B39F3323322` |
-| **`PearMind-Win11-Portable-v2.7.1-x64.zip`** | **绿色便携压缩包**（解压包含 `PearMind.exe`、`Uninstall.exe` 与离线前端资源） | `4,216,611` B (`4.02 MB`) | `F79BF2B01E0895EC6976DBF801D51DDE` | `FC1ACA048EA87D04AE7CE27D30E20ECD0F10CE90566217435EE97235C920DC90` |
+| **`PearMind-Win11-Setup-v2.7.2-x64.exe`** | **Windows 11 安装与升级向导**（极简一页安装、支持自动创建 `PearMind` 子目录，以及旧版升级 / 修复 / 卸载） | `5,069,312` B (`4.83 MB`) | `7B4445B1AA82D02FEF5137325C59C717` | `6748CE4DF625F952331D14E6B4E4347066555666BC77B255BA78165D324DE7AB` |
+| **`PearMind-Win11-Portable-v2.7.2-x64.exe`** | **单文件绿色免安装版**（零外部 DLL 静态依赖，任意目录双击直接运行） | `2,628,096` B (`2.51 MB`) | `1870AB0EC2B9B8ADD33D15F6C44E9CBF` | `D7987149CD9E9FD36A240DB9B2762671C9C6C0121501D7A62B0FDB72CF3E69AD` |
+| **`PearMind-Win11-Portable-v2.7.2-x64.zip`** | **绿色便携压缩包**（解压包含 `PearMind.exe`、`Uninstall.exe` 与离线前端资源） | `4,227,619` B (`4.03 MB`) | `0EA6D25ED433D7E351B86E5B61452DFB` | `07D167CB405C341A22926A22A027D841EF8DDEA4690BFEC93A65DF278DAAABCB` |
 
 完整的哈希清单亦保存于仓库根目录 [CHECKSUMS-MD5.txt](CHECKSUMS-MD5.txt)。下载后可在 PowerShell 中快速校验文件完整性：
 
 ```powershell
-Get-FileHash .\PearMind-Win11-Setup-v2.7.1-x64.exe -Algorithm MD5
-Get-FileHash .\PearMind-Win11-Portable-v2.7.1-x64.exe -Algorithm MD5
+Get-FileHash .\PearMind-Win11-Setup-v2.7.2-x64.exe -Algorithm MD5
+Get-FileHash .\PearMind-Win11-Portable-v2.7.2-x64.exe -Algorithm MD5
 ```
 
 ---
@@ -62,7 +62,7 @@ Get-FileHash .\PearMind-Win11-Portable-v2.7.1-x64.exe -Algorithm MD5
 
 ### 1. Rust 原生内核 · 极速冷启与超低占用
 - 摒弃动辄百兆以上的托管/Electron 框架，全栈使用 **Rust (`Win32 API + DWM + Edge WebView2`)** 从零编写。
-- 静态 Import 表仅含 Windows 系统原生 DLL，便携单文件版仅 **`2.50 MB`**；支持多标签页与 `60fps` 框选拖拽。
+- 静态 Import 表仅含 Windows 系统原生 DLL，便携单文件版仅 **`2.51 MB`**；支持多标签页与 `60fps` 框选拖拽。
 - 内置纯 Rust 安装器与卸载器：选择 `D:\Software` 自动部署至 `D:\Software\PearMind`，再次打开安装器自动检测本机旧版并提供 **升级 / 修复 / 卸载**。
 
 ### 2. 64 款氛围配色 × 多巴胺与线性渐变 × 暗夜护眼画布
@@ -107,9 +107,9 @@ Get-FileHash .\PearMind-Win11-Portable-v2.7.1-x64.exe -Algorithm MD5
 │   └── winres-coff/           # 原生 COFF 资源编译与 PE VS_VERSION_INFO / 清单 / 图标注入
 ├── src/www/                   # 纯正 ES Modules 模块化前端 (全量 29 模块 <= 777 行，Keyed 增量 SVG 渲染与 XSS 防护)
 ├── docs/images/               # GitHub 展示图标与素材
-├── CHECKSUMS-MD5.txt          # v2.7.1 发布包 MD5 / SHA256 校验清单
-├── build.ps1                  # 一键代码规范门禁、编译打包与 68 项端到端自动化自检脚本
-└── VERSION                    # 统一版本源 (当前: 2.7.1)
+├── CHECKSUMS-MD5.txt          # v2.7.2 发布包 MD5 / SHA256 校验清单
+├── build.ps1                  # 一键代码规范门禁、编译打包与 69 项端到端自动化自检脚本
+└── VERSION                    # 统一版本源 (当前: 2.7.2)
 ```
 
 ---
@@ -119,14 +119,14 @@ Get-FileHash .\PearMind-Win11-Portable-v2.7.1-x64.exe -Algorithm MD5
 前置环境：Windows 10/11 (x64) + Rust `stable-x86_64-pc-windows-gnu`（含 `x86_64-pc-windows-gnullvm` target）+ Edge WebView2 Runtime（Win11 系统内置）。
 
 ```powershell
-# 克隆仓库并执行一键全量构建、打包与 68 项 WebView2 自检
+# 克隆仓库并执行一键全量构建、打包与 69 项 WebView2 自检
 powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
 构建脚本将自动完成：
 1. 调用 `icon-gen` 生成官方歪梨 `.ico`、`icon.png` 及高清研究大图 (`dist\PearMind-Icons-HD\`)；
-2. 打包前端资源为自包含运行时并编译 `PearMind.exe`、`Uninstall.exe` 与 `PearMind-Win11-Setup-v2.7.1-x64.exe`；
-3. 自动运行 **安装目录形态** 与 **独立单文件便携版** 全部 **68 项端到端自动化自检**，以及 WebView2 恢复面板、Job Object 强杀回收与安装器极简 UI / 升级维护校验。
+2. 打包前端资源为自包含运行时并编译 `PearMind.exe`、`Uninstall.exe` 与 `PearMind-Win11-Setup-v2.7.2-x64.exe`；
+3. 自动运行 **安装目录形态** 与 **独立单文件便携版** 全部 **69 项端到端自动化自检**，以及 WebView2 恢复面板、Job Object 强杀回收与安装器极简 UI / 升级维护校验。
 
 ---
 

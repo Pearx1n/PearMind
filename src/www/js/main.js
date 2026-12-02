@@ -1,4 +1,4 @@
-/* PearMind v2.7.1 Pure ES Module Entrypoint: Lifecycle, Dual-Split Editing, Live Theme & MS.App */
+/* PearMind v2.7.2 Pure ES Module Entrypoint: Lifecycle, Dual-Split Editing, Live Theme & MS.App */
 import "./sanitize.js";
 import "./presets-layouts.js";
 import "./presets-palettes.js";
@@ -17,7 +17,8 @@ import "./icons-svg.js";
 import {
   isWebViewHost, el, Host, DEFAULT_SHORTCUTS, SHORTCUT_LABELS, state, hooks,
   activeEntry, activeDoc, cloneDoc, showToast, findNodeAndParent, findNodeInDoc,
-  updateUndoStatusLabel, undo, redo, setSelection, setToolMode, applySettingsToDom,
+  updateUndoStatusLabel, getUndoLimit, trimUndoStacks, undoSteps, undo, redo,
+  setSelection, setToolMode, applyUiFontVars, applySettingsToDom,
   persistSettings, createBlankDoc, recordUndo
 } from "./state.js";
 import {
@@ -25,7 +26,7 @@ import {
   openDrawModal, openLinkModal, openNoteModal, openExportModal, openAiModal,
   openTemplatesModal, openRecentModal
 } from "./modals-core.js";
-import { openFirstLaunchModal, openStartupChoiceModal, openSettingsModal, openContactModal } from "./modals-settings.js";
+import { openFirstLaunchModal, openStartupChoiceModal, openSettingsModal, openContactModal, openUndoHistoryModal } from "./modals-settings.js";
 import { clearRenderCache, renderCanvas, fitToView, panToNode } from "./renderer.js";
 import { hideFloatingBar, updateFloatingBar, showFloatingBarForSelection } from "./floating-bar.js";
 import { setFileSidebarHandlers, refreshFileSidebar, toggleFileSidebar } from "./file-sidebar.js";
@@ -340,7 +341,7 @@ function setupToolbarAndButtons() {
   bind("btn-visio-viewer", () => openVisioViewer());
   bind("btn-undo", () => undo());
   bind("btn-redo", () => redo());
-  bind("undo-status-label", () => undo());
+  bind("undo-status-label", () => openUndoHistoryDialog());
   bind("btn-add-child", () => addChildNode(null, true));
   bind("btn-add-sibling", () => addSiblingNode(null, true));
   bind("btn-cmd-paste", () => openCommandPasteModal());
@@ -480,6 +481,14 @@ function setupToolbarAndButtons() {
   if (el("modal-close")) el("modal-close").onclick = closeModal;
 }
 
+export function openUndoHistoryDialog() {
+  const entry = activeEntry();
+  openUndoHistoryModal((entry && entry.undo) || [], getUndoLimit(), {
+    onUndoSteps: (n) => undoSteps(n),
+    onOpenSettings: () => openSettingsModalTo("general", "sg-undo-limit")
+  });
+}
+
 export function openSettingsModalTo(tabId, focusCtrlId) {
   openSettingsModal(state.settings, DEFAULT_SHORTCUTS, SHORTCUT_LABELS, {
     initialTab: tabId || "general",
@@ -503,6 +512,8 @@ export function openSettingsModalTo(tabId, focusCtrlId) {
       }
     },
     onPerfModePreview: (mode) => Host.send("scheduler.setMode", { mode }),
+    onWindowZoomPreview: (pct) => Host.send("window.setZoom", { percent: pct }),
+    onUiFontPreview: (sz) => applyUiFontVars(sz),
     onCopyEmail: (addr) => {
       if (navigator.clipboard) navigator.clipboard.writeText(addr).catch(() => {});
       showToast("已复制邮箱 " + addr);
@@ -512,6 +523,9 @@ export function openSettingsModalTo(tabId, focusCtrlId) {
   }, (nextSettings, applyNow) => {
     const prevMode = state.settings.perfMode;
     Object.assign(state.settings, nextSettings);
+    applySettingsToDom();
+    trimUndoStacks(nextSettings.undoHistoryLimit);
+    Host.send("window.setZoom", { percent: nextSettings.windowZoomPercent || 100 });
     persistSettings();
     if (nextSettings.perfMode !== prevMode) Host.send("scheduler.setMode", { mode: nextSettings.perfMode });
     if (applyNow && activeDoc()) {
@@ -599,10 +613,10 @@ async function boot() {
   setupKeyboardAndPaste({ openSearchBar, closeSearchBar, saveActiveDocument, openDocumentDialog });
   setupHostEvents();
 
-  let ready = { appVersion: "2.7.1", settings: {}, recentFiles: [], hasStateFile: false, localState: {}, systemDark: false };
+  let ready = { appVersion: "2.7.2", settings: {}, recentFiles: [], hasStateFile: false, localState: {}, systemDark: false };
   try { ready = await Host.request("app.ready"); } catch (_) {}
 
-  state.appVersion = ready.appVersion || "2.7.1";
+  state.appVersion = ready.appVersion || "2.7.2";
   state.settings = Object.assign({}, state.settings, ready.settings || {});
   if (!ready.settings || !ready.settings.autoSaveV27Migrated) {
     state.settings.autoSaveEnabled = true;
@@ -620,6 +634,9 @@ async function boot() {
   applySettingsToDom();
 
   const isSelfTest = !!ready.selfTestMode || location.search.indexOf("selftest=1") >= 0;
+  if (!isSelfTest && state.settings.windowZoomPercent && Number(state.settings.windowZoomPercent) !== 100) {
+    Host.send("window.setZoom", { percent: Number(state.settings.windowZoomPercent) });
+  }
 
   const fontsPromise = Host.request("fonts.list").then((res) => {
     if (res && Array.isArray(res.fonts) && MS.Fonts) MS.Fonts.setSystemFonts(res.fonts);
@@ -696,10 +713,16 @@ MS.App = {
   addSiblingNode,
   deleteNode,
   undo,
+  undoSteps,
   redo,
+  recordUndo,
+  getUndoLimit,
+  trimUndoStacks,
   runSearch,
   jumpSearch,
   openSettingsModalTo,
+  openUndoHistoryDialog,
+  applySettingsToDom,
   toggleTaskOnNode,
   toggleTaskDone,
   addSummaryForNode,

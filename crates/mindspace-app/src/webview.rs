@@ -328,6 +328,16 @@ pub fn init_webview(state_rc: Rc<RefCell<HostState>>) {
                 }));
                 let _ = wv.add_NewWindowRequested(&nw_handler, &mut token);
 
+                if !is_selftest {
+                    let saved_settings = bridge::load_settings(&st_ctrl.borrow().paths);
+                    if let Some(pct) = saved_settings.get("windowZoomPercent").and_then(|v| v.as_f64()) {
+                        let clamped = pct.clamp(80.0, 150.0);
+                        if (clamped - 100.0).abs() > 0.01 {
+                            let _ = ctrl.SetZoomFactor(clamped / 100.0);
+                        }
+                    }
+                }
+
                 let url = if is_selftest {
                     "https://app.pearmind.local/index.html?selftest=1"
                 } else {
@@ -680,6 +690,33 @@ fn handle_web_message(state_rc: &Rc<RefCell<HostState>>, raw_json: &str) {
             }
             apply_dwm_chrome(hwnd, is_dark, cap_hex, txt_hex);
             state_rc.borrow().reply(&req_id, true, Value::Null, None);
+        }
+
+        "window.setZoom" => {
+            let pct = payload
+                .get("percent")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(100.0)
+                .clamp(80.0, 150.0);
+            let factor = (pct / 100.0 * 100.0).round() / 100.0;
+            let mut actual = factor;
+            let st = state_rc.borrow();
+            if let Some(ref ctrl) = st.controller {
+                unsafe {
+                    let _ = ctrl.SetZoomFactor(factor);
+                    let mut read_back = factor;
+                    if ctrl.ZoomFactor(&mut read_back).is_ok() && read_back > 0.1 {
+                        actual = read_back;
+                    }
+                }
+            }
+            let actual_pct = (actual * 100.0).round();
+            st.reply(
+                &req_id,
+                true,
+                json!({ "ok": true, "factor": actual, "percent": actual_pct }),
+                None,
+            );
         }
 
         "window.confirmClose" => {
