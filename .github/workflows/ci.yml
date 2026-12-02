@@ -30,6 +30,10 @@ jobs:
           targets: x86_64-pc-windows-gnullvm
           components: rust-mingw
 
+      - name: Install gnullvm rust-mingw Component
+        shell: pwsh
+        run: rustup component add rust-mingw --target x86_64-pc-windows-gnullvm
+
       - name: Cache Cargo Build & WebView2 NuGet
         uses: actions/cache@v4
         with:

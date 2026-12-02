@@ -18,11 +18,16 @@ if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
     throw "Rust cargo not found in $CargoBin. Please install rustup stable-x86_64-pc-windows-gnu."
 }
 
-$GnullvmLib = Join-Path $RustupHome "toolchains\stable-x86_64-pc-windows-gnu\lib\rustlib\x86_64-pc-windows-gnullvm\lib\self-contained\crt2.o"
-if (-not (Test-Path $GnullvmLib)) {
+$GnullvmSelfDir = Join-Path $RustupHome "toolchains\stable-x86_64-pc-windows-gnu\lib\rustlib\x86_64-pc-windows-gnullvm\lib\self-contained"
+$GnullvmReady = (Test-Path (Join-Path $GnullvmSelfDir "crt2.o")) -and
+                (Test-Path (Join-Path $GnullvmSelfDir "libkernel32.a")) -and
+                (Test-Path (Join-Path $GnullvmSelfDir "libunwind.a"))
+if (-not $GnullvmReady) {
     Write-Host "Installing x86_64-pc-windows-gnullvm target and rust-mingw..."
     rustup target add x86_64-pc-windows-gnullvm
+    if ($LASTEXITCODE -ne 0) { throw "Failed to add x86_64-pc-windows-gnullvm target." }
     rustup component add rust-mingw --target x86_64-pc-windows-gnullvm
+    if ($LASTEXITCODE -ne 0) { throw "Failed to add rust-mingw for x86_64-pc-windows-gnullvm." }
 }
 
 $BuildDir = Join-Path $Root "build"
