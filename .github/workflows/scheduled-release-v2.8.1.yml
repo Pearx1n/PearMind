@@ -1,0 +1,129 @@
+name: Scheduled Publish Release v2.8.1
+
+on:
+  schedule:
+    # Beijing Time (CST / UTC+8): Wednesday 2026-12-09 13:00 -> 2026-12-09 05:00 UTC
+    - cron: '0 5 9 12 *'
+    # Backup slot 20 minutes later (13:20 CST / 05:20 UTC); idempotent no-op if already published
+    - cron: '20 5 9 12 *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'dry-run 仅校验草稿与资产；publish-now 立即正式发布 v2.8.1'
+        required: true
+        default: 'dry-run'
+        type: choice
+        options:
+          - dry-run
+          - publish-now
+
+permissions:
+  contents: write
+
+jobs:
+  publish-v2-8-1:
+    name: Publish Draft Release v2.8.1
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify & Publish Draft Release v2.8.1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_MODE: ${{ inputs.mode || '' }}
+        run: |
+          python3 - <<'PY'
+          import datetime
+          import json
+          import os
+          import subprocess
+          import sys
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          event_name = os.environ["EVENT_NAME"]
+          input_mode = os.environ.get("INPUT_MODE", "").strip()
+
+          EXPECTED_TAG = "v2.8.1"
+          EXPECTED_ASSETS = [
+              "PearMind-Win11-Setup-v2.8.1-x64.exe",
+              "PearMind-Win11-Portable-v2.8.1-x64.exe",
+              "PearMind-macOS-v2.8.1-arm64.dmg",
+              "PearMind-macOS-v2.8.1-x64.dmg",
+              "CHECKSUMS-MD5-v2.8.1.txt",
+          ]
+
+          if event_name == "schedule":
+              utc_now = datetime.datetime.now(datetime.timezone.utc)
+              print(f"Scheduled trigger at UTC: {utc_now.isoformat()}")
+              if utc_now.year != 2026:
+                  print(f"Skipping scheduled run: current UTC year is {utc_now.year}, expected 2026.")
+                  sys.exit(0)
+
+          def gh_api_json(endpoint, method="GET", payload=None):
+              cmd = ["gh", "api"]
+              if method != "GET":
+                  cmd.extend(["--method", method, "--input", "-"])
+              cmd.append(endpoint)
+              res = subprocess.run(
+                  cmd,
+                  input=json.dumps(payload) if payload is not None else None,
+                  text=True,
+                  capture_output=True,
+              )
+              if res.returncode != 0:
+                  print(f"gh api failed ({method} {endpoint}): {res.stderr}", file=sys.stderr)
+                  sys.exit(res.returncode or 1)
+              return json.loads(res.stdout)
+
+          releases = gh_api_json(f"/repos/{repo}/releases?per_page=30")
+          target = next((r for r in releases if r.get("tag_name") == EXPECTED_TAG), None)
+          if target is None:
+              print(f"ERROR: Release for tag {EXPECTED_TAG} not found in {repo}.", file=sys.stderr)
+              sys.exit(1)
+
+          release_id = target["id"]
+          is_draft = bool(target.get("draft"))
+          html_url = target.get("html_url", "")
+          target_commitish = target.get("target_commitish", "")
+          assets = {a["name"]: a.get("size", 0) for a in target.get("assets", [])}
+
+          print(f"Found release id={release_id}, tag={EXPECTED_TAG}, draft={is_draft}, target_commitish={target_commitish}")
+          print("Present assets:", json.dumps(assets, indent=2, ensure_ascii=False))
+
+          if not is_draft:
+              print(f"Release {EXPECTED_TAG} is already published ({html_url}). Idempotent exit 0.")
+              sys.exit(0)
+
+          missing = [name for name in EXPECTED_ASSETS if name not in assets]
+          if missing:
+              print(f"ERROR: Draft release {EXPECTED_TAG} is missing required assets: {missing}", file=sys.stderr)
+              sys.exit(1)
+
+          zero_sized = [name for name in EXPECTED_ASSETS if int(assets.get(name, 0)) <= 0]
+          if zero_sized:
+              print(f"ERROR: Draft release {EXPECTED_TAG} has zero-sized assets: {zero_sized}", file=sys.stderr)
+              sys.exit(1)
+
+          if event_name == "workflow_dispatch" and input_mode != "publish-now":
+              print(
+                  f"DRY-RUN PASSED: Draft release {EXPECTED_TAG} (id={release_id}, target_commitish={target_commitish}) "
+                  f"verified with all {len(EXPECTED_ASSETS)} non-empty assets. No mutation performed."
+              )
+              sys.exit(0)
+
+          patch_payload = {
+              "draft": False,
+              "prerelease": False,
+              "make_latest": "true",
+              "target_commitish": "main",
+          }
+          updated = gh_api_json(
+              f"/repos/{repo}/releases/{release_id}",
+              method="PATCH",
+              payload=patch_payload,
+          )
+          if updated.get("draft") is not False:
+              print(f"ERROR: Release {EXPECTED_TAG} still reports draft={updated.get('draft')} after PATCH!", file=sys.stderr)
+              sys.exit(1)
+
+          print(f"PUBLISHED SUCCESSFULLY: {updated.get('html_url')} (tag={updated.get('tag_name')}, target={updated.get('target_commitish')})")
+          PY

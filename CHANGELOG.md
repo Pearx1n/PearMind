@@ -9,7 +9,7 @@
 
 ---
 
-## [2.8.1] - 2026-12-06
+## [2.8.1] - 2026-12-09
 ### 跨版本升级修复、设置入口收敛、文件栏层级视觉优化与调度器瘦身
 - **修复 Windows 跨版本覆盖安装「无法卸载」问题**：
   - 在 Tauri NSIS 安装模板中挂载 `src-tauri/windows/hooks.nsh`，自动识别并清理 `v2.7.x` 及更早自研安装器遗留的不兼容卸载注册表键（缺失 `MainBinaryName`），保留已选安装目录并在安装阶段清理旧版 `WebView2Loader.dll`、`www` 与 `Uninstall.exe`，确保从任意旧版平滑覆盖升级并由 NSIS `uninstall.exe` 统一卸载。
