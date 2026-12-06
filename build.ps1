@@ -5,71 +5,51 @@ Set-Location $Root
 
 $Version = (Get-Content (Join-Path $Root "VERSION") -Raw).Trim()
 if (-not $Version) { throw "Missing VERSION file." }
-Write-Host "=== Building PearMind (梨想) v$Version (Rust x86_64-pc-windows-gnu) ==="
 
-$CargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE ".cargo" }
-$RustupHome = if ($env:RUSTUP_HOME) { $env:RUSTUP_HOME } else { Join-Path $env:USERPROFILE ".rustup" }
-$CargoBin = Join-Path $CargoHome "bin"
-$LlvmBin = Join-Path $RustupHome "toolchains\stable-x86_64-pc-windows-gnu\lib\rustlib\x86_64-pc-windows-gnu\bin"
-$GccLdBin = Join-Path $LlvmBin "gcc-ld"
-$env:PATH = "$CargoBin;$LlvmBin;$GccLdBin;$env:PATH"
-
-if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
-    throw "Rust cargo not found in $CargoBin. Please install rustup stable-x86_64-pc-windows-gnu."
+$CargoToml = Get-Content (Join-Path $Root "Cargo.toml") -Raw
+if ($CargoToml -notmatch "version\s*=\s*`"$([regex]::Escape($Version))`"") {
+    throw "Cargo.toml workspace version does not match VERSION ($Version)."
+}
+$TauriConf = Get-Content (Join-Path $Root "src-tauri\tauri.conf.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+if ($TauriConf.version -ne $Version) {
+    throw "src-tauri/tauri.conf.json version ($($TauriConf.version)) does not match VERSION ($Version)."
 }
 
-$GnullvmSelfDir = Join-Path $RustupHome "toolchains\stable-x86_64-pc-windows-gnu\lib\rustlib\x86_64-pc-windows-gnullvm\lib\self-contained"
-$GnullvmReady = (Test-Path (Join-Path $GnullvmSelfDir "crt2.o")) -and
-                (Test-Path (Join-Path $GnullvmSelfDir "libkernel32.a")) -and
-                (Test-Path (Join-Path $GnullvmSelfDir "libunwind.a"))
-if (-not $GnullvmReady) {
-    Write-Host "Installing x86_64-pc-windows-gnullvm target and rust-mingw..."
-    rustup target add x86_64-pc-windows-gnullvm
-    if ($LASTEXITCODE -ne 0) { throw "Failed to add x86_64-pc-windows-gnullvm target." }
-    rustup component add rust-mingw --target x86_64-pc-windows-gnullvm
-    if ($LASTEXITCODE -ne 0) { throw "Failed to add rust-mingw for x86_64-pc-windows-gnullvm." }
+Write-Host "=== Building PearMind v$Version (Tauri 2.x x86_64-pc-windows-msvc) ==="
+
+$CargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE ".cargo" }
+$CargoBin = Join-Path $CargoHome "bin"
+if (Test-Path $CargoBin) { $env:PATH = "$CargoBin;$env:PATH" }
+
+if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
+    throw "Rust cargo not found in PATH."
+}
+if (-not (Get-Command npx -ErrorAction SilentlyContinue)) {
+    throw "Node npx not found in PATH."
 }
 
 $BuildDir = Join-Path $Root "build"
-$PkgDir = Join-Path $BuildDir "packages\webview2"
 $DistDir = Join-Path $Root "dist"
-$AppOutDir = Join-Path $DistDir "PearMind-Win11-x64"
 $HdIconDir = Join-Path $DistDir "PearMind-Icons-HD"
+$IconsDir = Join-Path $Root "src-tauri\icons"
 $PortableExe = Join-Path $DistDir "PearMind-Win11-Portable-v$Version-x64.exe"
-$PortableZip = Join-Path $DistDir "PearMind-Win11-Portable-v$Version-x64.zip"
 $SetupExe = Join-Path $DistDir "PearMind-Win11-Setup-v$Version-x64.exe"
-$RuntimeStage = Join-Path $BuildDir "runtime-stage"
-$RuntimeZip = Join-Path $BuildDir "runtime.zip"
-$PayloadZip = Join-Path $BuildDir "payload.zip"
 
-New-Item -ItemType Directory -Force -Path $BuildDir, $DistDir | Out-Null
+New-Item -ItemType Directory -Force -Path $BuildDir, $DistDir, $IconsDir | Out-Null
 
-# Clean previous dist files and old branded folders
+# Clean previous dist files and legacy unpacked folders
 Get-ChildItem $DistDir -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
-foreach ($oldDir in @("MindSpace-Win11-x64", "Pearmin-Win11-x64")) {
+foreach ($oldDir in @("MindSpace-Win11-x64", "Pearmin-Win11-x64", "PearMind-Win11-x64")) {
     $p = Join-Path $DistDir $oldDir
     if (Test-Path $p) { Remove-Item $p -Recurse -Force }
 }
 
-# 1. Ensure WebView2Loader.dll exists
-$LoaderDll = Join-Path $PkgDir "runtimes\win-x64\native\WebView2Loader.dll"
-if (-not (Test-Path $LoaderDll)) {
-    Write-Host "[1/9] Downloading Microsoft.Web.WebView2 NuGet package..."
-    $NupkgUrl = "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.4370.26/microsoft.web.webview2.1.0.4370.26.nupkg"
-    $ZipTmp = Join-Path $BuildDir "packages\webview2.zip"
-    New-Item -ItemType Directory -Force -Path (Split-Path $ZipTmp) | Out-Null
-    Invoke-WebRequest -Uri $NupkgUrl -OutFile $ZipTmp -UseBasicParsing -TimeoutSec 60
-    Expand-Archive -Path $ZipTmp -DestinationPath $PkgDir -Force
-} else {
-    Write-Host "[1/9] WebView2Loader.dll ready."
-}
-
-# 2. Generate tilted cartoon pear icon + HD study icons + editable SVG via pure-Rust icon-gen
-Write-Host "[2/9] Generating PearMind.ico, 512px icon.png, and HD Icon Study Pack..."
-$IcoPath = Join-Path $BuildDir "PearMind.ico"
+# 1. Generate Tauri multi-platform icons, 512px in-app PNG, and HD Icon Study Pack
+Write-Host "[1/6] Generating multi-platform icons and HD Icon Study Pack..."
+$IcoPath = Join-Path $IconsDir "icon.ico"
 $PngPath = Join-Path $Root "src\www\icon.png"
 if (Test-Path $HdIconDir) { Remove-Item $HdIconDir -Recurse -Force }
-cargo run --release -p icon-gen -- "$IcoPath" "$PngPath" "$HdIconDir"
+cargo run --release -p icon-gen -- "$IcoPath" "$PngPath" "$HdIconDir" --tauri-icons "$IconsDir"
 if ($LASTEXITCODE -ne 0) { throw "icon-gen failed." }
 
 foreach ($hdFile in @(
@@ -84,60 +64,15 @@ foreach ($hdFile in @(
         throw "Missing or empty HD icon output: $fp"
     }
 }
-
-# 3. Package runtime.zip for self-contained PearMind.exe
-Write-Host "[3/9] Bundling self-contained runtime.zip..."
-if (Test-Path $RuntimeStage) { Remove-Item $RuntimeStage -Recurse -Force }
-if (Test-Path $RuntimeZip) { Remove-Item $RuntimeZip -Force }
-New-Item -ItemType Directory -Force -Path $RuntimeStage | Out-Null
-Copy-Item $LoaderDll, $IcoPath -Destination $RuntimeStage -Force
-Copy-Item (Join-Path $Root "src\www") -Destination (Join-Path $RuntimeStage "www") -Recurse -Force
-Compress-Archive -Path "$RuntimeStage\*" -DestinationPath $RuntimeZip -CompressionLevel Optimal
-
-# 4. Compile mindspace-app (PearMind) & mindspace-uninstaller
-Write-Host "[4/9] Compiling PearMind and Uninstaller (Rust gnullvm)..."
-$TargetTriple = "x86_64-pc-windows-gnullvm"
-cargo build --release --target $TargetTriple -p mindspace-app -p mindspace-uninstaller
-if ($LASTEXITCODE -ne 0) { throw "Rust build failed for app/uninstaller." }
-
-$BuiltApp = Join-Path $Root "target\$TargetTriple\release\mindspace-app.exe"
-$BuiltUninst = Join-Path $Root "target\$TargetTriple\release\mindspace-uninstaller.exe"
-
-if (Test-Path $AppOutDir) { Remove-Item $AppOutDir -Recurse -Force }
-New-Item -ItemType Directory -Force -Path $AppOutDir | Out-Null
-$AppExe = Join-Path $AppOutDir "PearMind.exe"
-$UninstExe = Join-Path $AppOutDir "Uninstall.exe"
-Copy-Item $BuiltApp -Destination $AppExe -Force
-Copy-Item $BuiltUninst -Destination $UninstExe -Force
-Copy-Item $LoaderDll, $IcoPath -Destination $AppOutDir -Force
-Copy-Item (Join-Path $Root "src\www") -Destination (Join-Path $AppOutDir "www") -Recurse -Force
-
-# 5. Create Versioned Portable EXE, Portable ZIP, Payload ZIP, and Compile Setup EXE
-Write-Host "[5/9] Creating v$Version Portable & Setup EXE packages..."
-Copy-Item $AppExe -Destination $PortableExe -Force
-if (Test-Path $PortableZip) { Remove-Item $PortableZip -Force }
-if (Test-Path $PayloadZip) { Remove-Item $PayloadZip -Force }
-Compress-Archive -Path "$AppOutDir\*" -DestinationPath $PortableZip -CompressionLevel Optimal
-Copy-Item $PortableZip $PayloadZip -Force
-
-cargo build --release --target $TargetTriple -p mindspace-installer
-if ($LASTEXITCODE -ne 0) { throw "Rust build failed for installer." }
-Copy-Item (Join-Path $Root "target\$TargetTriple\release\mindspace-installer.exe") -Destination $SetupExe -Force
-
-# 6. PE Import Table & Resource Verification
-Write-Host "[6/9] Inspecting PE static imports..."
-$ObjDump = Join-Path $LlvmBin "llvm-objdump.exe"
-if (Test-Path $ObjDump) {
-    $imports = & $ObjDump -p $PortableExe | Select-String "DLL Name:"
-    $imports | ForEach-Object { Write-Host "  $_" }
-    $bad = $imports | Where-Object { $_ -match "WebView2Loader|libgcc|libwinpthread|libstdc" }
-    if ($bad) {
-        throw "Unexpected non-system DLL import in standalone EXE: $bad"
+foreach ($tIcon in @("32x32.png", "128x128.png", "128x128@2x.png", "icon.png", "icon.ico", "icon.icns")) {
+    $fp = Join-Path $IconsDir $tIcon
+    if (-not (Test-Path $fp) -or (Get-Item $fp).Length -lt 512) {
+        throw "Missing or empty Tauri icon: $fp"
     }
 }
 
-# 7. Pre-Package Checks + Installed Layout + Isolated Single-EXE Self-Tests
-Write-Host "[7/9] Enforcing JS <= 800 lines, OpenDesign CSS compliance, excluding docs/其他, and running WebView2 self-tests..."
+# 2. Enforce Frontend ES Modules <= 800 lines, OpenDesign CSS compliance & security hygiene gates
+Write-Host "[2/6] Verifying JS <= 800 lines, OpenDesign CSS, XSS gate & bundle hygiene..."
 if (-not (Test-Path (Join-Path $Root "DESIGN.md")) -or -not (Test-Path (Join-Path $Root "src\www\css\tokens.css"))) {
     throw "Missing OpenDesign specification files: DESIGN.md or src\www\css\tokens.css"
 }
@@ -151,63 +86,69 @@ $OversizeJs = Get-ChildItem (Join-Path $Root "src\www\js\*.js") | ForEach-Object
 if ($OversizeJs) {
     throw "JS files exceed 800-line limit: $($OversizeJs -join ', ')"
 }
-Write-Host "  All authored frontend JS modules <= 800 lines check PASSED."
-
 $BadCss = Select-String -Path (Join-Path $Root "src\www\css\*.css") -Pattern "#2563[Ee][Bb]|rgba\(37,\s*99,\s*235|rgba\(15,\s*23,\s*42"
 if ($BadCss) {
     $desc = ($BadCss | Select-Object -First 5 | ForEach-Object { "$($_.Filename):$($_.LineNumber)" }) -join ", "
-    throw "OpenDesign CSS compliance failed (legacy blue/navy hardcoded color found): $desc"
+    throw "OpenDesign CSS compliance failed: $desc"
 }
 $BadJs = Select-String -Path (Join-Path $Root "src\www\js\*.js") -Pattern "ins-section|ins-title|trustedRawHtml"
 if ($BadJs) {
     $desc = ($BadJs | Select-Object -First 5 | ForEach-Object { "$($_.Filename):$($_.LineNumber)" }) -join ", "
-    throw "Legacy class or trustedRawHtml bypass found in JS: $desc"
+    throw "Legacy ins-* or trustedRawHtml detected in JS: $desc"
 }
-Write-Host "  OpenDesign CSS compliance & XSS gate PASSED."
-
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-foreach ($zp in @((Join-Path $BuildDir "runtime.zip"), (Join-Path $BuildDir "payload.zip"), $PortableZip)) {
-    if (Test-Path $zp) {
-        $arc = [System.IO.Compression.ZipFile]::OpenRead($zp)
-        $badEntries = $arc.Entries | Where-Object { $_.FullName -match '(^|/|\\)(docs|其他)(/|\\|$)' -or $_.FullName -match 'bench-1000|bench1000|perf-report' }
-        $arc.Dispose()
-        if ($badEntries) { throw "Forbidden docs/, 其他/, or bench test artifacts found in archive $zp" }
-    }
-}
-if ((Test-Path (Join-Path $DistDir "docs")) -or (Test-Path (Join-Path $DistDir "其他")) -or (Test-Path (Join-Path $AppOutDir "docs")) -or (Test-Path (Join-Path $AppOutDir "其他"))) {
-    throw "Forbidden docs/ or 其他/ directory found inside package output"
-}
-$BadBench = Select-String -Path (Join-Path $AppOutDir "www\js\*.js") -Pattern "bench-1000|bench1000|runBench1000|perf-report"
+$BadBench = Select-String -Path (Join-Path $Root "src\www\js\*.js") -Pattern "bench-1000|bench1000|runBench1000|perf-report"
 if ($BadBench) {
-    throw "Forbidden bench-1000 code found inside packaged JS: $($BadBench[0].Filename):$($BadBench[0].LineNumber)"
+    throw "Forbidden bench-1000 artifact found inside JS: $($BadBench[0].Filename):$($BadBench[0].LineNumber)"
 }
-Write-Host "  Bundle size & clean-package hygiene (no docs/, 其他/, or bench-1000 in dist or zips) PASSED."
+if ((Test-Path (Join-Path $Root "src\www\docs")) -or (Test-Path (Join-Path $Root "src\www\其他"))) {
+    throw "Forbidden docs/ or 其他/ directory found inside src\www"
+}
+Write-Host "  Frontend & hygiene gates PASSED."
 
+# 3. Compile Tauri 2.x Application + NSIS Installer
+Write-Host "[3/6] Compiling Tauri 2.x Windows binary & NSIS installer..."
+npx --yes @tauri-apps/cli@2 build --bundles nsis
+if ($LASTEXITCODE -ne 0) { throw "Tauri build failed with exit code $LASTEXITCODE." }
+
+$BuiltExe = Join-Path $Root "target\release\PearMind.exe"
+if (-not (Test-Path $BuiltExe)) {
+    throw "Expected compiled Tauri binary missing: $BuiltExe"
+}
+$NsisDir = Join-Path $Root "target\release\bundle\nsis"
+$NsisSetup = Get-ChildItem $NsisDir -Filter "*-setup.exe" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+if (-not $NsisSetup) {
+    throw "Expected NSIS setup installer missing in $NsisDir"
+}
+
+Copy-Item $BuiltExe -Destination $PortableExe -Force
+Copy-Item $NsisSetup.FullName -Destination $SetupExe -Force
+Write-Host "  Portable EXE: $PortableExe ($((Get-Item $PortableExe).Length) bytes)"
+Write-Host "  NSIS Setup  : $SetupExe ($((Get-Item $SetupExe).Length) bytes)"
+
+# 4. Run Full Automated E2E Self-Test (70 Checks including V28-1 cold start < 1.5s & 1000-node perf)
+Write-Host "[4/6] Running Tauri WebView2 E2E self-test..."
 $ReportPath = Join-Path $BuildDir "selftest-report.json"
 if (Test-Path $ReportPath) { Remove-Item $ReportPath -Force }
-$Proc = Start-Process -FilePath $AppExe -ArgumentList @("--self-test", $ReportPath) -Wait -PassThru
+$Proc = Start-Process -FilePath $BuiltExe -ArgumentList @("--self-test", $ReportPath) -Wait -PassThru
 if ($Proc.ExitCode -ne 0) {
     if (Test-Path $ReportPath) { Get-Content $ReportPath -Raw }
-    throw "Installed layout self-test exited with code $($Proc.ExitCode)."
+    throw "E2E self-test exited with code $($Proc.ExitCode)."
 }
 $Report = Get-Content $ReportPath -Raw -Encoding UTF8 | ConvertFrom-Json
-if (-not $Report.passed) {
+if (-not $Report.passed -or [int]$Report.totalChecks -lt 70) {
     Get-Content $ReportPath -Raw
-    throw "Installed layout self-test failed assertions!"
+    throw "E2E self-test failed or check count < 70 (totalChecks=$($Report.totalChecks))."
 }
-Write-Host "  Installed layout self-test PASSED ($($Report.totalChecks) checks)."
+Write-Host "  E2E self-test PASSED ($($Report.totalChecks) checks)."
+if ($Report.metrics) {
+    Write-Host "  Metrics: $($Report.metrics | ConvertTo-Json -Compress)"
+}
 
-$RecovPath = Join-Path $BuildDir "wv2-recovery-report.json"
-if (Test-Path $RecovPath) { Remove-Item $RecovPath -Force }
-$RecovProc = Start-Process -FilePath $AppExe -ArgumentList @("--test-wv2-recovery", $RecovPath) -Wait -PassThru
-if ($RecovProc.ExitCode -ne 0) { throw "WebView2 recovery UI test failed with exit code $($RecovProc.ExitCode)." }
-$Recov = Get-Content $RecovPath -Raw -Encoding UTF8 | ConvertFrom-Json
-if (-not $Recov.passed -or -not $Recov.recoveryUiShown) { throw "WebView2 recovery UI check failed!" }
-Write-Host "  WebView2 graceful Win32 recovery panel test PASSED."
-
+# 5. Run Windows Job Object Orphan Process Termination Test
+Write-Host "[5/6] Running Windows Job Object WebView2 orphan termination test..."
 $HoldPath = Join-Path $BuildDir "job-hold-pids.json"
 if (Test-Path $HoldPath) { Remove-Item $HoldPath -Force }
-$HoldProc = Start-Process -FilePath $AppExe -ArgumentList @("--test-job-hold", $HoldPath) -PassThru
+$HoldProc = Start-Process -FilePath $BuiltExe -ArgumentList @("--test-job-hold", $HoldPath) -PassThru
 $WaitStart = [DateTime]::UtcNow
 while (-not (Test-Path $HoldPath) -and ([DateTime]::UtcNow - $WaitStart).TotalSeconds -lt 15) {
     Start-Sleep -Milliseconds 150
@@ -231,18 +172,17 @@ while ($KillSw.Elapsed.TotalSeconds -lt 5.0 -and $Survivors.Count -gt 0) {
 }
 $KillSw.Stop()
 if ($Survivors.Count -gt 0) {
-    throw "Job Object orphan leak! Surviving msedgewebview2.exe PIDs after force kill: $($Survivors -join ', ')"
+    throw "Job Object orphan leak! Surviving msedgewebview2.exe PIDs: $($Survivors -join ', ')"
 }
-Write-Host "  Job Object orphan termination test PASSED ($($TrackedChildren.Count) WebView2 child PIDs reaped in $([int]$KillSw.ElapsedMilliseconds)ms)."
+Write-Host "  Job Object orphan termination test PASSED ($($TrackedChildren.Count) child PIDs reaped in $([int]$KillSw.ElapsedMilliseconds)ms)."
 
+# 6. Isolated Single-EXE Launch & Self-Test Verification
+Write-Host "[6/6] Verifying isolated standalone single-EXE launch..."
 $IsoDir = Join-Path $BuildDir "isolated-single-exe"
 if (Test-Path $IsoDir) { Remove-Item $IsoDir -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $IsoDir | Out-Null
 $IsoExe = Join-Path $IsoDir "PearMind-Win11-Portable-v$Version-x64.exe"
 Copy-Item $PortableExe -Destination $IsoExe -Force
-
-$RuntimeCache = Join-Path $env:LOCALAPPDATA "PearMind\Runtime\v$Version"
-if (Test-Path $RuntimeCache) { Remove-Item $RuntimeCache -Recurse -Force }
 
 $IsoReportPath = Join-Path $BuildDir "isolated-report.json"
 if (Test-Path $IsoReportPath) { Remove-Item $IsoReportPath -Force }
@@ -252,55 +192,15 @@ if ($IsoProc.ExitCode -ne 0) {
     throw "Isolated single-EXE self-test failed with code $($IsoProc.ExitCode)."
 }
 $IsoReport = Get-Content $IsoReportPath -Raw -Encoding UTF8 | ConvertFrom-Json
-if (-not $IsoReport.passed) {
+if (-not $IsoReport.passed -or [int]$IsoReport.totalChecks -lt 70) {
     Get-Content $IsoReportPath -Raw
     throw "Isolated single-EXE self-test failed assertions!"
 }
 Write-Host "  Isolated Single-EXE self-test PASSED ($($IsoReport.totalChecks) checks)."
 
-# 8. Verify Setup EXE resolves & creates <SelectedDir>\PearMind subfolder
-Write-Host "[8/9] Verifying Setup EXE path resolution & PearMind subfolder creation..."
-$r1 = (& $SetupExe --test-resolve "D:\Software" | Out-String).Trim()
-$r2 = (& $SetupExe --test-resolve "D:\Software\PearMind" | Out-String).Trim()
-$r3 = (& $SetupExe --test-resolve "D:\" | Out-String).Trim()
-if ($r1 -ne "D:\Software\PearMind") { throw "Resolve mismatch for D:\Software: got '$r1'" }
-if ($r2 -ne "D:\Software\PearMind") { throw "Resolve mismatch for D:\Software\PearMind: got '$r2'" }
-if ($r3 -ne "D:\PearMind") { throw "Resolve mismatch for D:\: got '$r3'" }
-Write-Host "  Path resolution checks PASSED: '$r1', '$r2', '$r3'"
-
-$VerifyParent = Join-Path $BuildDir "verify-parent"
-if (Test-Path $VerifyParent) { Remove-Item $VerifyParent -Recurse -Force }
-$InstProc = Start-Process -FilePath $SetupExe -ArgumentList @("--test-extract", $VerifyParent) -Wait -PassThru
-if ($InstProc.ExitCode -ne 0) {
-    throw "Setup test-extract failed with code $($InstProc.ExitCode)."
-}
-$ExpectedSub = Join-Path $VerifyParent "PearMind"
-foreach ($req in @("PearMind.exe", "Uninstall.exe", "WebView2Loader.dll", "PearMind.ico", "www\index.html")) {
-    if (-not (Test-Path (Join-Path $ExpectedSub $req))) {
-        throw "Missing extracted file in auto-created PearMind subfolder: $ExpectedSub\$req"
-    }
-}
-Write-Host "  Verified subfolder creation: $ExpectedSub"
-
-# 9. Verify Installer Minimal UI (<=5 controls), Local Version Upgrade, Repair & Uninstall Maintenance Flow
-Write-Host "[9/9] Verifying Installer minimal UI layout, Upgrade, Repair & Uninstall..."
-$UiLayoutProc = Start-Process -FilePath $SetupExe -ArgumentList @("--test-ui-layout") -Wait -PassThru
-if ($UiLayoutProc.ExitCode -ne 0) {
-    throw "Installer minimal UI layout check failed with code $($UiLayoutProc.ExitCode)."
-}
-Write-Host "  Installer minimal UI check PASSED (<= 5 initial visible controls, advanced controls collapsed)."
-
-$MaintSandbox = Join-Path $BuildDir "verify-maintenance"
-if (Test-Path $MaintSandbox) { Remove-Item $MaintSandbox -Recurse -Force }
-$MaintProc = Start-Process -FilePath $SetupExe -ArgumentList @("--test-maintenance", $MaintSandbox) -Wait -PassThru
-if ($MaintProc.ExitCode -ne 0) {
-    throw "Setup maintenance self-test failed with code $($MaintProc.ExitCode)."
-}
-Write-Host "  Maintenance self-test PASSED (Detect -> Upgrade -> Repair -> Uninstall)."
-
 # Generate MD5 & SHA256 verification files
-$ArtifactsToHash = @($PortableExe, $SetupExe, $PortableZip)
-$Md5Lines = @("# PearMind v$Version Checksums (MD5 / SHA256)")
+$ArtifactsToHash = @($SetupExe, $PortableExe)
+$Md5Lines = @("# PearMind v$Version Windows Checksums (MD5 / SHA256)")
 foreach ($itemPath in $ArtifactsToHash) {
     $fn = Split-Path $itemPath -Leaf
     $sz = (Get-Item $itemPath).Length
@@ -312,7 +212,6 @@ Set-Content -Path (Join-Path $Root "CHECKSUMS-MD5.txt") -Value $Md5Lines -Encodi
 Set-Content -Path (Join-Path $DistDir "CHECKSUMS-MD5-v$Version.txt") -Value $Md5Lines -Encoding UTF8
 
 Write-Host ""
-Write-Host "=== PearMind (梨想) v$Version BUILD & VERIFICATION SUCCEEDED ==="
-Get-ChildItem $DistDir | Select-Object Name, Length, LastWriteTime
-Write-Host "--- HD Icons ($HdIconDir) ---"
-Get-ChildItem $HdIconDir | Select-Object Name, Length
+Write-Host "=== PearMind v$Version WINDOWS TAURI BUILD & VERIFICATION SUCCEEDED ==="
+Get-ChildItem $DistDir -File | Select-Object Name, Length, LastWriteTime
+Get-Content (Join-Path $DistDir "CHECKSUMS-MD5-v$Version.txt")

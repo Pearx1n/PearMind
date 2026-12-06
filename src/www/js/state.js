@@ -3,12 +3,20 @@ const MS = (window.MS = window.MS || {});
 const pending = {};
 const eventListeners = {};
 let msgSeq = 1;
-export const isWebViewHost = !!(window.chrome && window.chrome.webview);
+export const isTauriHost = !!(window.__TAURI__ && window.__TAURI__.core && typeof window.__TAURI__.core.invoke === "function");
+export const isWebViewHost = isTauriHost || !!(window.chrome && window.chrome.webview);
+
+function ipcToTauriCmd(type) {
+  return String(type || "").replace(/\./g, "_").replace(/([a-z])([A-Z])/g, "$1_$2").toLowerCase();
+}
 
 export function el(id) { return document.getElementById(id); }
 
 export const Host = {
   request(type, payload) {
+    if (isTauriHost) {
+      return window.__TAURI__.core.invoke(ipcToTauriCmd(type), { payload: payload || {} });
+    }
     if (!isWebViewHost) {
       return Promise.resolve({ appVersion: "web-preview", settings: {}, recentFiles: [] });
     }
@@ -19,12 +27,21 @@ export const Host = {
     });
   },
   send(type, payload) {
-    if (isWebViewHost) {
+    if (isTauriHost) {
+      window.__TAURI__.core.invoke(ipcToTauriCmd(type), { payload: payload || {} }).catch(() => {});
+      return;
+    }
+    if (!isTauriHost && window.chrome && window.chrome.webview) {
       window.chrome.webview.postMessage({ type, payload: payload || {} });
     }
   },
   on(type, fn) {
     eventListeners[type] = fn;
+    if (isTauriHost && window.__TAURI__.event && typeof window.__TAURI__.event.listen === "function") {
+      window.__TAURI__.event.listen(type, (ev) => {
+        if (eventListeners[type]) eventListeners[type]((ev && ev.payload) || {});
+      });
+    }
   },
   pickImage() {
     if (isWebViewHost) return Host.request("image.pick", {});
@@ -45,7 +62,7 @@ export const Host = {
 };
 MS.Host = Host;
 
-if (isWebViewHost) {
+if (!isTauriHost && window.chrome && window.chrome.webview) {
   window.chrome.webview.addEventListener("message", (ev) => {
     const msg = ev.data;
     if (!msg) return;
@@ -166,7 +183,7 @@ export const BORDER_COLOR_SWATCHES = [
 ];
 
 export const state = {
-  appVersion: "2.7.2",
+  appVersion: "2.8.0",
   bootStartMs: performance.now(),
   bootElapsedMs: 0,
   docs: [],

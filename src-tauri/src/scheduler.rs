@@ -1,5 +1,3 @@
-use crate::job::collect_descendant_pids;
-use crate::webview::WM_APP_POST_JSON;
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};
@@ -9,15 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use windows::Win32::Foundation::{CloseHandle, FILETIME, HWND, LPARAM, WPARAM};
-use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
-use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
-use windows::Win32::System::Threading::{
-    GetCurrentProcess, GetCurrentThread, GetSystemTimes, OpenProcess, SetThreadPriority,
-    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ, THREAD_PRIORITY_BELOW_NORMAL,
-    THREAD_PRIORITY_NORMAL,
-};
-use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
+use tauri::{AppHandle, Emitter};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PerfMode {
@@ -67,7 +57,6 @@ struct MetricsState {
     simulated_cpu: Option<f32>,
     logs: VecDeque<String>,
     log_path: Option<PathBuf>,
-    notify_hwnd: isize,
 }
 
 #[derive(Clone)]
@@ -75,75 +64,225 @@ pub struct HardwareScheduler {
     queue: Arc<(Mutex<TaskQueueState>, Condvar)>,
     metrics: Arc<Mutex<MetricsState>>,
     dragging: Arc<AtomicBool>,
+    app: AppHandle,
 }
 
-fn filetime_to_u64(ft: FILETIME) -> u64 {
-    ((ft.dwHighDateTime as u64) << 32) | (ft.dwLowDateTime as u64)
-}
+#[cfg(target_os = "windows")]
+mod sampler_imp {
+    use crate::job::collect_descendant_pids;
+    use windows::Win32::Foundation::{CloseHandle, FILETIME};
+    use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    use windows::Win32::System::Threading::{
+        GetCurrentProcess, GetCurrentThread, GetSystemTimes, OpenProcess, SetThreadPriority,
+        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ, THREAD_PRIORITY_BELOW_NORMAL,
+        THREAD_PRIORITY_NORMAL,
+    };
 
-fn sample_memory_percent() -> (f32, u64, u64) {
-    unsafe {
-        let mut st = MEMORYSTATUSEX {
-            dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
-            ..Default::default()
-        };
-        if GlobalMemoryStatusEx(&mut st).is_ok() {
-            let total_mb = st.ullTotalPhys / (1024 * 1024);
-            let avail_mb = st.ullAvailPhys / (1024 * 1024);
-            return (st.dwMemoryLoad as f32, avail_mb, total_mb);
-        }
+    pub struct CpuSampler {
+        prev_idle: u64,
+        prev_kern: u64,
+        prev_user: u64,
     }
-    (0.0, 0, 0)
-}
 
-fn sample_process_group_memory_mb() -> (f64, f64) {
-    let mut rss_bytes: u64 = 0;
-    let mut peak_bytes: u64 = 0;
-    unsafe {
-        let mut pmc = PROCESS_MEMORY_COUNTERS {
-            cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
-            ..Default::default()
-        };
-        if GetProcessMemoryInfo(GetCurrentProcess(), &mut pmc, pmc.cb).is_ok() {
-            rss_bytes += pmc.WorkingSetSize as u64;
-            peak_bytes += pmc.PeakWorkingSetSize as u64;
-        }
-        for (pid, exe) in collect_descendant_pids(std::process::id()) {
-            if exe.eq_ignore_ascii_case("msedgewebview2.exe") {
-                if let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, false, pid) {
-                    let mut c = PROCESS_MEMORY_COUNTERS {
-                        cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
-                        ..Default::default()
-                    };
-                    if GetProcessMemoryInfo(h, &mut c, c.cb).is_ok() {
-                        rss_bytes += c.WorkingSetSize as u64;
-                        peak_bytes += c.PeakWorkingSetSize as u64;
-                    }
-                    let _ = CloseHandle(h);
+    fn filetime_to_u64(ft: FILETIME) -> u64 {
+        ((ft.dwHighDateTime as u64) << 32) | (ft.dwLowDateTime as u64)
+    }
+
+    impl CpuSampler {
+        pub fn new() -> Self {
+            let mut s = Self {
+                prev_idle: 0,
+                prev_kern: 0,
+                prev_user: 0,
+            };
+            unsafe {
+                let (mut ft_i, mut ft_k, mut ft_u) =
+                    (FILETIME::default(), FILETIME::default(), FILETIME::default());
+                if GetSystemTimes(Some(&mut ft_i), Some(&mut ft_k), Some(&mut ft_u)).is_ok() {
+                    s.prev_idle = filetime_to_u64(ft_i);
+                    s.prev_kern = filetime_to_u64(ft_k);
+                    s.prev_user = filetime_to_u64(ft_u);
                 }
             }
+            s
+        }
+
+        pub fn sample(&mut self) -> (f32, f32, u64, u64, f64, f64) {
+            let mut raw_cpu = 0.0f32;
+            unsafe {
+                let (mut ft_i, mut ft_k, mut ft_u) =
+                    (FILETIME::default(), FILETIME::default(), FILETIME::default());
+                if GetSystemTimes(Some(&mut ft_i), Some(&mut ft_k), Some(&mut ft_u)).is_ok() {
+                    let i = filetime_to_u64(ft_i);
+                    let k = filetime_to_u64(ft_k);
+                    let u = filetime_to_u64(ft_u);
+                    let di = i.saturating_sub(self.prev_idle);
+                    let dk = k.saturating_sub(self.prev_kern);
+                    let du = u.saturating_sub(self.prev_user);
+                    self.prev_idle = i;
+                    self.prev_kern = k;
+                    self.prev_user = u;
+                    let total = dk + du;
+                    if total > 0 {
+                        raw_cpu = ((total.saturating_sub(di)) as f32 / total as f32 * 100.0)
+                            .clamp(0.0, 100.0);
+                    }
+                }
+            }
+
+            let mut mem_pct = 0.0f32;
+            let mut avail_mb = 0u64;
+            let mut total_mb = 0u64;
+            unsafe {
+                let mut st = MEMORYSTATUSEX {
+                    dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+                    ..Default::default()
+                };
+                if GlobalMemoryStatusEx(&mut st).is_ok() {
+                    total_mb = st.ullTotalPhys / (1024 * 1024);
+                    avail_mb = st.ullAvailPhys / (1024 * 1024);
+                    mem_pct = st.dwMemoryLoad as f32;
+                }
+            }
+
+            let mut rss_bytes: u64 = 0;
+            let mut peak_bytes: u64 = 0;
+            unsafe {
+                let mut pmc = PROCESS_MEMORY_COUNTERS {
+                    cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
+                    ..Default::default()
+                };
+                if GetProcessMemoryInfo(GetCurrentProcess(), &mut pmc, pmc.cb).is_ok() {
+                    rss_bytes += pmc.WorkingSetSize as u64;
+                    peak_bytes += pmc.PeakWorkingSetSize as u64;
+                }
+                for (pid, exe) in collect_descendant_pids(std::process::id()) {
+                    if exe.eq_ignore_ascii_case("msedgewebview2.exe") {
+                        if let Ok(h) =
+                            OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, false, pid)
+                        {
+                            let mut c = PROCESS_MEMORY_COUNTERS {
+                                cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
+                                ..Default::default()
+                            };
+                            if GetProcessMemoryInfo(h, &mut c, c.cb).is_ok() {
+                                rss_bytes += c.WorkingSetSize as u64;
+                                peak_bytes += c.PeakWorkingSetSize as u64;
+                            }
+                            let _ = CloseHandle(h);
+                        }
+                    }
+                }
+            }
+            (
+                raw_cpu,
+                mem_pct,
+                avail_mb,
+                total_mb,
+                rss_bytes as f64 / (1024.0 * 1024.0),
+                peak_bytes as f64 / (1024.0 * 1024.0),
+            )
         }
     }
-    (
-        rss_bytes as f64 / (1024.0 * 1024.0),
-        peak_bytes as f64 / (1024.0 * 1024.0),
-    )
+
+    pub fn set_worker_priority(below: bool) {
+        unsafe {
+            let prio = if below {
+                THREAD_PRIORITY_BELOW_NORMAL
+            } else {
+                THREAD_PRIORITY_NORMAL
+            };
+            let _ = SetThreadPriority(GetCurrentThread(), prio);
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+mod sampler_imp {
+    use sysinfo::{
+        CpuRefreshKind, MemoryRefreshKind, Pid, ProcessRefreshKind, ProcessesToUpdate, RefreshKind,
+        System,
+    };
+
+    pub struct CpuSampler {
+        sys: System,
+        pid: Pid,
+    }
+
+    impl CpuSampler {
+        pub fn new() -> Self {
+            let sys = System::new_with_specifics(
+                RefreshKind::nothing()
+                    .with_cpu(CpuRefreshKind::everything())
+                    .with_memory(MemoryRefreshKind::everything())
+                    .with_processes(ProcessRefreshKind::everything()),
+            );
+            Self {
+                sys,
+                pid: Pid::from_u32(std::process::id()),
+            }
+        }
+
+        pub fn sample(&mut self) -> (f32, f32, u64, u64, f64, f64) {
+            self.sys.refresh_cpu_usage();
+            self.sys.refresh_memory();
+            self.sys
+                .refresh_processes(ProcessesToUpdate::Some(&[self.pid]), true);
+            let cpu = self.sys.global_cpu_usage().clamp(0.0, 100.0);
+            let total_bytes = self.sys.total_memory();
+            let avail_bytes = self.sys.available_memory();
+            let used_bytes = self.sys.used_memory();
+            let mem_pct = if total_bytes > 0 {
+                (used_bytes as f32 / total_bytes as f32 * 100.0).clamp(0.0, 100.0)
+            } else {
+                0.0
+            };
+            let rss_mb = self
+                .sys
+                .process(self.pid)
+                .map(|p| p.memory() as f64 / (1024.0 * 1024.0))
+                .unwrap_or(0.0);
+            (
+                cpu,
+                mem_pct,
+                avail_bytes / (1024 * 1024),
+                total_bytes / (1024 * 1024),
+                rss_mb,
+                rss_mb,
+            )
+        }
+    }
+
+    pub fn set_worker_priority(_below: bool) {}
 }
 
 fn compute_policy(mode: PerfMode, cores: usize, cpu: f32, mem: f32, was_degraded: bool) -> (usize, bool, bool) {
     match mode {
         PerfMode::Performance => {
             let w = cores.clamp(2, 16);
-            let deg = if was_degraded { cpu > 84.0 || mem > 88.0 } else { cpu > 92.0 || mem > 92.0 };
+            let deg = if was_degraded {
+                cpu > 84.0 || mem > 88.0
+            } else {
+                cpu > 92.0 || mem > 92.0
+            };
             (w, deg, false)
         }
         PerfMode::Powersave => {
-            let deg = if was_degraded { cpu > 52.0 || mem > 74.0 } else { cpu > 60.0 || mem > 80.0 };
+            let deg = if was_degraded {
+                cpu > 52.0 || mem > 74.0
+            } else {
+                cpu > 60.0 || mem > 80.0
+            };
             let w = if deg { 1 } else { 2.min(cores.max(1)) };
             (w, deg, true)
         }
         PerfMode::Balanced => {
-            let deg = if was_degraded { cpu > 70.0 || mem > 80.0 } else { cpu > 80.0 || mem > 85.0 };
+            let deg = if was_degraded {
+                cpu > 70.0 || mem > 80.0
+            } else {
+                cpu > 80.0 || mem > 85.0
+            };
             let w = if deg {
                 (cores / 4).max(1)
             } else if cpu < 45.0 && mem < 75.0 {
@@ -157,7 +296,7 @@ fn compute_policy(mode: PerfMode, cores: usize, cpu: f32, mem: f32, was_degraded
 }
 
 impl HardwareScheduler {
-    pub fn start(log_dir: PathBuf, notify_hwnd: HWND) -> Self {
+    pub fn start(log_dir: PathBuf, app: AppHandle) -> Self {
         let cores = thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
         let init_workers = (cores / 2).max(2).min(12);
         let log_path = log_dir.join("scheduler.log");
@@ -189,9 +328,9 @@ impl HardwareScheduler {
                 simulated_cpu: None,
                 logs: VecDeque::with_capacity(64),
                 log_path: Some(log_path),
-                notify_hwnd: notify_hwnd.0 as isize,
             })),
             dragging: Arc::new(AtomicBool::new(false)),
+            app,
         };
 
         sched.append_log(&format!(
@@ -364,10 +503,7 @@ impl HardwareScheduler {
                             }
                             if st.priority_below != cur_below {
                                 cur_below = st.priority_below;
-                                unsafe {
-                                    let prio = if cur_below { THREAD_PRIORITY_BELOW_NORMAL } else { THREAD_PRIORITY_NORMAL };
-                                    let _ = SetThreadPriority(GetCurrentThread(), prio);
-                                }
+                                sampler_imp::set_worker_priority(cur_below);
                             }
                             st.tasks.pop_front()
                         };
@@ -389,69 +525,19 @@ impl HardwareScheduler {
     }
 
     fn push_tick_to_ui(&self) {
-        let hwnd_val = self.metrics.lock().unwrap().notify_hwnd;
-        if hwnd_val == 0 {
-            return;
-        }
-        let msg = json!({
-            "type": "scheduler.tick",
-            "payload": self.status_json()
-        });
-        if let Ok(s) = serde_json::to_string(&msg) {
-            let ptr = Box::into_raw(Box::new(s));
-            unsafe {
-                let _ = PostMessageW(
-                    Some(HWND(hwnd_val as *mut _)),
-                    WM_APP_POST_JSON,
-                    WPARAM(0),
-                    LPARAM(ptr as isize),
-                );
-            }
-        }
+        let _ = self.app.emit("scheduler.tick", self.status_json());
     }
 
     fn spawn_sampler(&self) {
         let sched = self.clone();
         thread::spawn(move || {
-            let mut prev_idle = 0u64;
-            let mut prev_kern = 0u64;
-            let mut prev_user = 0u64;
-            unsafe {
-                let (mut ft_i, mut ft_k, mut ft_u) = (FILETIME::default(), FILETIME::default(), FILETIME::default());
-                if GetSystemTimes(Some(&mut ft_i), Some(&mut ft_k), Some(&mut ft_u)).is_ok() {
-                    prev_idle = filetime_to_u64(ft_i);
-                    prev_kern = filetime_to_u64(ft_k);
-                    prev_user = filetime_to_u64(ft_u);
-                }
-            }
-
+            let mut sampler = sampler_imp::CpuSampler::new();
             loop {
                 thread::sleep(Duration::from_millis(1400));
                 if sched.queue.0.lock().unwrap().shutting_down {
                     break;
                 }
-
-                let mut raw_cpu = 0.0f32;
-                unsafe {
-                    let (mut ft_i, mut ft_k, mut ft_u) = (FILETIME::default(), FILETIME::default(), FILETIME::default());
-                    if GetSystemTimes(Some(&mut ft_i), Some(&mut ft_k), Some(&mut ft_u)).is_ok() {
-                        let i = filetime_to_u64(ft_i);
-                        let k = filetime_to_u64(ft_k);
-                        let u = filetime_to_u64(ft_u);
-                        let di = i.saturating_sub(prev_idle);
-                        let dk = k.saturating_sub(prev_kern);
-                        let du = u.saturating_sub(prev_user);
-                        prev_idle = i;
-                        prev_kern = k;
-                        prev_user = u;
-                        let total = dk + du;
-                        if total > 0 {
-                            raw_cpu = ((total.saturating_sub(di)) as f32 / total as f32 * 100.0).clamp(0.0, 100.0);
-                        }
-                    }
-                }
-                let (mem_pct, avail_mb, total_mb) = sample_memory_percent();
-                let (rss_mb, peak_mb) = sample_process_group_memory_mb();
+                let (raw_cpu, mem_pct, avail_mb, total_mb, rss_mb, peak_mb) = sampler.sample();
 
                 let transition_log = {
                     let mut m = sched.metrics.lock().unwrap();
@@ -469,7 +555,8 @@ impl HardwareScheduler {
                     } else {
                         let old_w = m.target_workers;
                         let old_deg = m.degraded;
-                        let (new_w, new_deg, below) = compute_policy(m.mode, m.logical_cores, cpu, mem_pct, old_deg);
+                        let (new_w, new_deg, below) =
+                            compute_policy(m.mode, m.logical_cores, cpu, mem_pct, old_deg);
                         m.target_workers = new_w;
                         m.degraded = new_deg;
                         {

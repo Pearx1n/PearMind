@@ -1,4 +1,0 @@
-[package]
-name = "winres-coff"
-version.workspace = true
-edition.workspace = true

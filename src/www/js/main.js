@@ -1,4 +1,4 @@
-/* PearMind v2.7.2 Pure ES Module Entrypoint: Lifecycle, Dual-Split Editing, Live Theme & MS.App */
+/* PearMind v2.8.0 Pure ES Module Entrypoint: Tauri 2.x Cross-Platform Host, Dual-Split Editing & MS.App */
 import "./sanitize.js";
 import "./presets-layouts.js";
 import "./presets-palettes.js";
@@ -556,26 +556,28 @@ function setupHostEvents() {
     });
   }
   if (!isWebViewHost) return;
-  window.chrome.webview.addEventListener("message", async (ev) => {
-    let msg = ev.data;
-    if (typeof msg === "string") { try { msg = JSON.parse(msg); } catch (_) { return; } }
-    if (!msg) return;
-    if (msg.type === "scheduler.tick" && msg.payload) {
-      Object.assign(state.scheduler, msg.payload);
-      state.scheduler.pendingDegraded = !!msg.payload.degraded;
-      if (!state.isDraggingNode) state.scheduler.effectiveDegraded = state.scheduler.pendingDegraded;
-      updatePerfBadge();
-    } else if (msg.type === "host.systemThemeChanged" && msg.payload) {
-      state.systemDark = !!msg.payload.systemDark;
-      if ((state.settings.uiThemeMode || "system") === "system") renderAll({ skipInspector: true });
-    } else if (msg.type === "host.requestClose") {
-      commitInlineEdit();
-      const ok = await guardUnsavedAction(activeEntry());
-      if (ok) {
-        syncLocalStatePayload();
-        Host.send("window.confirmClose");
-      }
+  Host.on("scheduler.tick", (payload) => {
+    if (!payload) return;
+    Object.assign(state.scheduler, payload);
+    state.scheduler.pendingDegraded = !!payload.degraded;
+    if (!state.isDraggingNode) state.scheduler.effectiveDegraded = state.scheduler.pendingDegraded;
+    updatePerfBadge();
+  });
+  Host.on("host.systemThemeChanged", (payload) => {
+    if (!payload) return;
+    state.systemDark = !!payload.systemDark;
+    if ((state.settings.uiThemeMode || "system") === "system") renderAll({ skipInspector: true });
+  });
+  Host.on("host.requestClose", async () => {
+    commitInlineEdit();
+    const ok = await guardUnsavedAction(activeEntry());
+    if (ok) {
+      syncLocalStatePayload();
+      Host.send("window.confirmClose");
     }
+  });
+  Host.on("host.openFile", (payload) => {
+    if (payload && payload.path) openDocumentByPath(payload.path);
   });
 }
 
@@ -613,10 +615,10 @@ async function boot() {
   setupKeyboardAndPaste({ openSearchBar, closeSearchBar, saveActiveDocument, openDocumentDialog });
   setupHostEvents();
 
-  let ready = { appVersion: "2.7.2", settings: {}, recentFiles: [], hasStateFile: false, localState: {}, systemDark: false };
+  let ready = { appVersion: "2.8.0", settings: {}, recentFiles: [], hasStateFile: false, localState: {}, systemDark: false };
   try { ready = await Host.request("app.ready"); } catch (_) {}
 
-  state.appVersion = ready.appVersion || "2.7.2";
+  state.appVersion = ready.appVersion || "2.8.0";
   state.settings = Object.assign({}, state.settings, ready.settings || {});
   if (!ready.settings || !ready.settings.autoSaveV27Migrated) {
     state.settings.autoSaveEnabled = true;
@@ -646,8 +648,9 @@ async function boot() {
     const doc = MS.IO.importByExtension(ready.startupFile.ext || ".mind", ready.startupFile.content, ready.startupFile.name);
     openDocInTab(doc, ready.startupFile.path);
   } else if (isSelfTest) {
-    await fontsPromise;
     openDocInTab(makeStarterSampleDoc(), null);
+    state.bootElapsedMs = Math.max(1, Math.round(performance.now() - state.bootStartMs));
+    await fontsPromise;
     await import("./selftest-v27.js");
     await import("./selftest.js");
     if (MS.SelfTest) MS.SelfTest.run();
@@ -682,7 +685,7 @@ async function boot() {
     }
   }
 
-  state.bootElapsedMs = Math.round(performance.now() - state.bootStartMs);
+  if (!state.bootElapsedMs) state.bootElapsedMs = Math.max(1, Math.round(performance.now() - state.bootStartMs));
   const sk = el("boot-skeleton");
   if (sk) {
     sk.classList.add("loaded");

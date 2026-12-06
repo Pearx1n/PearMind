@@ -5,6 +5,7 @@ export async function run() {
     const errors = [];
     const checks = {};
     const trace = [];
+    MS.SelfTestMetrics = {};
     const timer = setTimeout(function () {
       MS.Host.send("selftest.result", {
         passed: false,
@@ -12,7 +13,7 @@ export async function run() {
         checks: checks,
         errors: errors.concat(["SelfTest JS watchdog timeout at step: " + (trace[trace.length - 1] || "init"), "Trace: " + trace.join(" -> ")])
       });
-    }, 20000);
+    }, 45000);
 
     function assert(name, cond, detail) {
       trace.push(name + "=" + (!!cond));
@@ -621,6 +622,7 @@ export async function run() {
       passed: errors.length === 0,
       totalChecks: Object.keys(checks).length,
       checks: checks,
+      metrics: MS.SelfTestMetrics || {},
       errors: errors
     });
   }

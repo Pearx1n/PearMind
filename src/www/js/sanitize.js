@@ -69,7 +69,7 @@ function isSafeUrl(raw, allowDataImage) {
     return /^data:image\/(png|jpeg|jpg|webp|gif|bmp);base64,/i.test(compact);
   }
   if (compact.startsWith("#") || compact.startsWith("node://") || compact.startsWith("/")) return true;
-  return /^(https?:|mailto:|file:|app\.pearmind\.local)/i.test(compact) || /^[a-z0-9_.\-/]+\.(png|jpg|jpeg|svg|webp)$/i.test(compact);
+  return /^(https?:|mailto:|file:|tauri:|app\.pearmind\.local)/i.test(compact) || /^[a-z0-9_.\-/]+\.(png|jpg|jpeg|svg|webp)$/i.test(compact);
 }
 
 export function sanitizeUrl(raw) {

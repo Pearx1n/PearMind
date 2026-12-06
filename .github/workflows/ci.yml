@@ -1,13 +1,15 @@
-name: PearMind Windows Build & E2E Self-Test
+name: PearMind Cross-Platform Tauri Build & Verification
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, tauri-v2.8 ]
   pull_request:
-    branches: [ main ]
+    branches: [ main, tauri-v2.8 ]
+  workflow_dispatch:
 
 jobs:
-  build-and-test:
+  windows-x64:
+    name: Windows x64 (MSVC + WebView2 + NSIS)
     runs-on: windows-latest
     steps:
       - name: Checkout Repository
@@ -18,61 +20,214 @@ jobs:
         run: |
           $ver = (Get-Content VERSION -Raw).Trim()
           $cargoToml = Get-Content Cargo.toml -Raw
-          if ($cargoToml -notmatch "version\s*=\s*`"$ver`"") {
+          if ($cargoToml -notmatch "version\s*=\s*`"$([regex]::Escape($ver))`"") {
             throw "Cargo.toml workspace version does not match VERSION ($ver)"
           }
-          Write-Host "Verified single-source VERSION = $ver"
+          $tauriConf = Get-Content src-tauri\tauri.conf.json -Raw | ConvertFrom-Json
+          if ($tauriConf.version -ne $ver) {
+            throw "tauri.conf.json version ($($tauriConf.version)) does not match VERSION ($ver)"
+          }
+          Write-Host "Verified VERSION = $ver"
 
-      - name: Install Rust GNU Toolchain & gnullvm Target
-        uses: dtolnay/rust-toolchain@master
+      - name: Setup Rust Toolchain (MSVC)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
         with:
-          toolchain: stable-x86_64-pc-windows-gnu
-          targets: x86_64-pc-windows-gnullvm
-          components: rust-mingw
+          node-version: "22"
 
-      - name: Install gnullvm rust-mingw Component
-        shell: pwsh
-        run: rustup component add rust-mingw --target x86_64-pc-windows-gnullvm
-
-      - name: Cache Cargo Build & WebView2 NuGet
+      - name: Cache Cargo Registry & Build Target
         uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             target
-            build/packages
-          key: ${{ runner.os }}-pearmind-${{ hashFiles('Cargo.toml', 'crates/*/Cargo.toml', 'VERSION') }}
+          key: ${{ runner.os }}-x64-tauri-${{ hashFiles('Cargo.lock', 'src-tauri/Cargo.toml', 'VERSION') }}
+          restore-keys: |
+            ${{ runner.os }}-x64-tauri-
 
-      - name: Verify Frontend ES Modules, OpenDesign CSS & Security Gates
-        shell: pwsh
-        run: |
-          if (-not (Test-Path "DESIGN.md") -or -not (Test-Path "src\www\css\tokens.css")) {
-            throw "Missing DESIGN.md or src\www\css\tokens.css"
-          }
-          $over = Get-ChildItem "src\www\js\*.js" | ForEach-Object {
-            $cnt = (Get-Content $_.FullName).Count
-            if ($cnt -gt 800) { "$($_.Name): $cnt lines" }
-          }
-          if ($over) {
-            throw "Frontend JS file exceeds 800 lines:`n$($over -join "`n")"
-          }
-          $badCss = Select-String -Path "src\www\css\*.css" -Pattern "#2563[Ee][Bb]|rgba\(37,\s*99,\s*235|rgba\(15,\s*23,\s*42"
-          if ($badCss) { throw "OpenDesign CSS compliance failed in CSS files" }
-          $badJs = Select-String -Path "src\www\js\*.js" -Pattern "ins-section|ins-title|trustedRawHtml"
-          if ($badJs) { throw "Legacy ins-* or trustedRawHtml detected in JS files" }
-
-      - name: Build, Package & Run Full Automated Verification
+      - name: Build, Package & Run Full Windows Verification
         shell: pwsh
         run: |
           powershell -ExecutionPolicy Bypass -File .\build.ps1
 
-      - name: Upload Release Artifacts & Reports
+      - name: Upload Windows Artifacts & Test Reports
         uses: actions/upload-artifact@v4
         with:
           name: PearMind-Win11-x64-Artifacts
           path: |
             dist/PearMind-Win11-Setup-*-x64.exe
             dist/PearMind-Win11-Portable-*-x64.exe
-            dist/PearMind-Win11-Portable-*-x64.zip
             dist/CHECKSUMS-MD5-*.txt
+            build/selftest-report.json
+            build/isolated-report.json
+
+  macos-arm64:
+    name: macOS Apple Silicon (aarch64-apple-darwin)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Verify Single-Source VERSION Sync
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER="$(tr -d '[:space:]' < VERSION)"
+          grep -q "version = \"${VER}\"" Cargo.toml
+          python3 -c 'import json,sys; d=json.load(open("src-tauri/tauri.conf.json")); assert d["version"]==sys.argv[1]' "$VER"
+          echo "Verified VERSION = $VER"
+
+      - name: Setup Rust Toolchain (aarch64-apple-darwin)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Cache Cargo Registry & Build Target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-arm64-tauri-${{ hashFiles('Cargo.lock', 'src-tauri/Cargo.toml', 'VERSION') }}
+          restore-keys: |
+            ${{ runner.os }}-arm64-tauri-
+
+      - name: Generate Multi-Platform Icons & Build macOS arm64 DMG
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo run --release -p icon-gen -- src-tauri/icons/icon.ico src/www/icon.png "" --tauri-icons src-tauri/icons
+          npx --yes @tauri-apps/cli@2 build --target aarch64-apple-darwin --bundles app,dmg
+
+      - name: Verify Architecture, Run Headless WKWebView E2E Self-Test & Package
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER="$(tr -d '[:space:]' < VERSION)"
+          APP_BIN="target/aarch64-apple-darwin/release/bundle/macos/PearMind.app/Contents/MacOS/PearMind"
+          test -x "$APP_BIN"
+          LIPO_OUT="$(lipo -info "$APP_BIN")"
+          echo "$LIPO_OUT"
+          echo "$LIPO_OUT" | grep -q "arm64"
+
+          mkdir -p build dist
+          REPORT="$PWD/build/selftest-macos-arm64.json"
+          rm -f "$REPORT"
+          "$APP_BIN" --self-test "$REPORT"
+          python3 - <<'PY' "$REPORT"
+          import json, sys
+          with open(sys.argv[1], "r", encoding="utf-8") as f:
+              data = json.load(f)
+          print("macOS arm64 self-test:", json.dumps({
+              "passed": data.get("passed"),
+              "totalChecks": data.get("totalChecks"),
+              "metrics": data.get("metrics"),
+              "errors": data.get("errors"),
+          }, ensure_ascii=False, indent=2))
+          assert data.get("passed") is True, f"Self-test failed: {data.get('errors')}"
+          assert int(data.get("totalChecks", 0)) >= 70, f"Expected >= 70 checks, got {data.get('totalChecks')}"
+          PY
+
+          DMG_SRC="$(find target/aarch64-apple-darwin/release/bundle/dmg -maxdepth 1 -name '*.dmg' | head -n 1)"
+          test -n "$DMG_SRC"
+          DMG_OUT="dist/PearMind-macOS-v${VER}-arm64.dmg"
+          cp "$DMG_SRC" "$DMG_OUT"
+          SIZE=$(stat -f%z "$DMG_OUT")
+          MD5=$(md5 -q "$DMG_OUT" | tr '[:lower:]' '[:upper:]')
+          SHA=$(shasum -a 256 "$DMG_OUT" | awk '{print toupper($1)}')
+          printf "# PearMind v%s macOS arm64 Checksums\n%s  %s  (%s bytes | SHA256: %s)\n" \
+            "$VER" "$MD5" "$(basename "$DMG_OUT")" "$SIZE" "$SHA" > "dist/CHECKSUMS-macOS-arm64-v${VER}.txt"
+          cat "dist/CHECKSUMS-macOS-arm64-v${VER}.txt"
+
+      - name: Upload macOS arm64 Artifacts & Report
+        uses: actions/upload-artifact@v4
+        with:
+          name: PearMind-macOS-arm64-Artifacts
+          path: |
+            dist/PearMind-macOS-*-arm64.dmg
+            dist/CHECKSUMS-macOS-arm64-*.txt
+            build/selftest-macos-arm64.json
+
+  macos-x64:
+    name: macOS Intel (x86_64-apple-darwin)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Verify Single-Source VERSION Sync
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER="$(tr -d '[:space:]' < VERSION)"
+          grep -q "version = \"${VER}\"" Cargo.toml
+          python3 -c 'import json,sys; d=json.load(open("src-tauri/tauri.conf.json")); assert d["version"]==sys.argv[1]' "$VER"
+          echo "Verified VERSION = $VER"
+
+      - name: Setup Rust Toolchain (x86_64-apple-darwin)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Cache Cargo Registry & Build Target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-x64-tauri-${{ hashFiles('Cargo.lock', 'src-tauri/Cargo.toml', 'VERSION') }}
+          restore-keys: |
+            ${{ runner.os }}-x64-tauri-
+
+      - name: Generate Multi-Platform Icons & Build macOS x86_64 DMG
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo run --release -p icon-gen -- src-tauri/icons/icon.ico src/www/icon.png "" --tauri-icons src-tauri/icons
+          npx --yes @tauri-apps/cli@2 build --target x86_64-apple-darwin --bundles app,dmg
+
+      - name: Verify x86_64 Architecture & Package DMG
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER="$(tr -d '[:space:]' < VERSION)"
+          APP_BIN="target/x86_64-apple-darwin/release/bundle/macos/PearMind.app/Contents/MacOS/PearMind"
+          test -x "$APP_BIN"
+          LIPO_OUT="$(lipo -info "$APP_BIN")"
+          echo "$LIPO_OUT"
+          echo "$LIPO_OUT" | grep -q "x86_64"
+
+          mkdir -p dist
+          DMG_SRC="$(find target/x86_64-apple-darwin/release/bundle/dmg -maxdepth 1 -name '*.dmg' | head -n 1)"
+          test -n "$DMG_SRC"
+          DMG_OUT="dist/PearMind-macOS-v${VER}-x64.dmg"
+          cp "$DMG_SRC" "$DMG_OUT"
+          SIZE=$(stat -f%z "$DMG_OUT")
+          MD5=$(md5 -q "$DMG_OUT" | tr '[:lower:]' '[:upper:]')
+          SHA=$(shasum -a 256 "$DMG_OUT" | awk '{print toupper($1)}')
+          printf "# PearMind v%s macOS x64 Checksums\n%s  %s  (%s bytes | SHA256: %s)\n" \
+            "$VER" "$MD5" "$(basename "$DMG_OUT")" "$SIZE" "$SHA" > "dist/CHECKSUMS-macOS-x64-v${VER}.txt"
+          cat "dist/CHECKSUMS-macOS-x64-v${VER}.txt"
+
+      - name: Upload macOS x86_64 Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: PearMind-macOS-x64-Artifacts
+          path: |
+            dist/PearMind-macOS-*-x64.dmg
+            dist/CHECKSUMS-macOS-x64-*.txt

@@ -1,6 +1,7 @@
 /target/
 /build/
 /dist/
+/node_modules/
 /rust_out.exe
 *.pdb
 *.log

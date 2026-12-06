@@ -7,9 +7,22 @@ use std::path::Path;
 
 fn main() {
     let args: Vec<String> = env::args().collect();
-    let ico_path = args.get(1).map(|s| s.as_str()).unwrap_or("build/PearMind.ico");
-    let png_path = args.get(2).map(|s| s.as_str()).unwrap_or("src/www/icon.png");
-    let hd_dir = args.get(3).map(|s| s.as_str());
+    let mut pos: Vec<&str> = Vec::new();
+    let mut tauri_flag_dir: Option<&str> = None;
+    let mut idx = 1usize;
+    while idx < args.len() {
+        if args[idx] == "--tauri-icons" && idx + 1 < args.len() {
+            tauri_flag_dir = Some(args[idx + 1].as_str());
+            idx += 2;
+            continue;
+        }
+        pos.push(args[idx].as_str());
+        idx += 1;
+    }
+    let ico_path = pos.first().copied().unwrap_or("build/PearMind.ico");
+    let png_path = pos.get(1).copied().unwrap_or("src/www/icon.png");
+    let hd_dir = pos.get(2).copied().filter(|s| !s.is_empty());
+    let tauri_dir = tauri_flag_dir.or_else(|| pos.get(3).copied().filter(|s| !s.is_empty()));
 
     if let Some(p) = Path::new(ico_path).parent() {
         let _ = fs::create_dir_all(p);
@@ -30,9 +43,11 @@ fn main() {
     }
 
     write_ico(ico_path, &sizes, &frames);
-    if let Some(ref raw256) = rgba_256 {
-        let logo_rgba_path = Path::new(ico_path).with_file_name("installer-logo-256.rgba");
-        fs::write(&logo_rgba_path, raw256).expect("write installer-logo-256.rgba");
+    if ico_path.ends_with("PearMind.ico") {
+        if let Some(ref raw256) = rgba_256 {
+            let logo_rgba_path = Path::new(ico_path).with_file_name("installer-logo-256.rgba");
+            fs::write(&logo_rgba_path, raw256).expect("write installer-logo-256.rgba");
+        }
     }
 
     // High-clarity 512x512 in-app logo
@@ -40,6 +55,7 @@ fn main() {
     let png_512 = encode_png(512, 512, &rgba_512);
     fs::write(png_path, &png_512).expect("write icon.png");
 
+    let mut png_1024_cache: Option<Vec<u8>> = None;
     if let Some(hd) = hd_dir {
         let hd_path = Path::new(hd);
         fs::create_dir_all(hd_path).expect("create hd icon dir");
@@ -49,8 +65,10 @@ fn main() {
             .expect("write 2048 png");
 
         let rgba_1024 = render_icon_rgba(1024, 3, false);
-        fs::write(hd_path.join("PearMind-Logo-1024x1024.png"), encode_png(1024, 1024, &rgba_1024))
+        let png_1024 = encode_png(1024, 1024, &rgba_1024);
+        fs::write(hd_path.join("PearMind-Logo-1024x1024.png"), &png_1024)
             .expect("write 1024 png");
+        png_1024_cache = Some(png_1024);
 
         fs::write(hd_path.join("PearMind-Logo-512x512.png"), &png_512)
             .expect("write 512 png");
@@ -68,6 +86,39 @@ fn main() {
         )
         .expect("write editable vector svg");
         println!("Generated PearMind HD icon study pack in {}", hd_path.display());
+    }
+
+    if let Some(td) = tauri_dir {
+        let t_path = Path::new(td);
+        fs::create_dir_all(t_path).expect("create tauri icons dir");
+        let png_32 = &frames[1];
+        let png_64 = &frames[3];
+        let png_128 = &frames[4];
+        let png_256 = &frames[5];
+        let png_1024 = png_1024_cache.unwrap_or_else(|| {
+            let rgba_1024 = render_icon_rgba(1024, 3, false);
+            encode_png(1024, 1024, &rgba_1024)
+        });
+
+        fs::write(t_path.join("32x32.png"), png_32).expect("write 32x32.png");
+        fs::write(t_path.join("128x128.png"), png_128).expect("write 128x128.png");
+        fs::write(t_path.join("128x128@2x.png"), png_256).expect("write 128x128@2x.png");
+        fs::write(t_path.join("icon.png"), &png_512).expect("write icon.png");
+        write_ico(&t_path.join("icon.ico").to_string_lossy(), &sizes, &frames);
+        write_icns(
+            &t_path.join("icon.icns").to_string_lossy(),
+            &[
+                (*b"ic11", png_32),
+                (*b"ic12", png_64),
+                (*b"ic07", png_128),
+                (*b"ic08", png_256),
+                (*b"ic13", png_256),
+                (*b"ic09", &png_512),
+                (*b"ic14", &png_512),
+                (*b"ic10", &png_1024),
+            ],
+        );
+        println!("Generated Tauri multi-platform icons in {}", t_path.display());
     }
 
     println!("Generated Rust tilted-pear icon: {} and {}", ico_path, png_path);
@@ -459,5 +510,21 @@ fn write_ico(path: &str, sizes: &[u32], frames: &[Vec<u8>]) {
     }
     for frame in frames {
         f.write_all(frame).unwrap();
+    }
+}
+
+fn write_icns(path: &str, entries: &[([u8; 4], &[u8])]) {
+    let mut total_len: u32 = 8;
+    for (_, data) in entries {
+        total_len += 8 + (data.len() as u32);
+    }
+    let mut f = File::create(path).expect("create icns");
+    f.write_all(b"icns").unwrap();
+    f.write_all(&total_len.to_be_bytes()).unwrap();
+    for (tag, data) in entries {
+        let block_len = 8 + (data.len() as u32);
+        f.write_all(tag).unwrap();
+        f.write_all(&block_len.to_be_bytes()).unwrap();
+        f.write_all(data).unwrap();
     }
 }

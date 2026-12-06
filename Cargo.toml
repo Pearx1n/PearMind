@@ -2,13 +2,11 @@
 resolver = "2"
 members = [
     "crates/icon-gen",
-    "crates/mindspace-app",
-    "crates/mindspace-installer",
-    "crates/mindspace-uninstaller",
+    "src-tauri",
 ]
 
 [workspace.package]
-version = "2.7.2"
+version = "2.8.0"
 edition = "2021"
 
 [profile.release]

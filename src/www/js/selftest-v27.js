@@ -1,4 +1,4 @@
-/* PearMind v2.7.2 Automated Feature Verification & 1000-Node Soak Benchmark Engine */
+/* PearMind v2.8.0 Automated Feature Verification, Cold-Start & 1000-Node Soak Benchmark Engine */
 const MS = (window.MS = window.MS || {});
 
   const nextRaf = () => new Promise((r) => requestAnimationFrame(r));
@@ -555,6 +555,47 @@ const MS = (window.MS = window.MS || {});
         MS.App.trimUndoStacks();
         try { await MS.Host.request("window.setZoom", { percent: 100 }); } catch (_) {}
       }
+
+      // V28-1: Tauri 2.x Cold-Start < 1.5s & 1000-Node Incremental Performance Acceptance
+      const bootMs = MS.App.state.bootElapsedMs || 0;
+      const coldStartOk = bootMs > 0 && bootMs < 1500;
+      const tBuild1k0 = performance.now();
+      const built1k = buildSyntheticDoc(1000, "千节点Tauri性能验收");
+      const nodeCnt1k = countTreeNodes(built1k.doc.root);
+      const tLoad1k0 = performance.now();
+      MS.App.openDocInTab(built1k.doc, null);
+      await nextRaf();
+      const load1kMs = performance.now() - tLoad1k0;
+
+      MS.RendererStats.reset();
+      const leaf1k = MS.App.findNodeInDoc(built1k.doc, built1k.leafIds[0]).node;
+      leaf1k.title = leaf1k.title + "!";
+      MS.App.renderAll({ skipHostState: true });
+      const inc1kOk = MS.RendererStats.fullRebuilds === 0 && MS.RendererStats.lastPatchedNodes === 1;
+
+      let work1kTotalMs = 0;
+      for (let f = 0; f < 15; f++) {
+        MS.App.state.panX += 4;
+        const tw0 = performance.now();
+        MS.App.renderCanvas({ skipHostState: true });
+        work1kTotalMs += performance.now() - tw0;
+        await nextRaf();
+      }
+      const avgWork1kMs = work1kTotalMs / 15;
+      if (MS.SelfTestMetrics) {
+        MS.SelfTestMetrics.bootElapsedMs = bootMs;
+        MS.SelfTestMetrics.nodes1000 = nodeCnt1k;
+        MS.SelfTestMetrics.build1000Ms = Math.round(performance.now() - tBuild1k0 - load1kMs);
+        MS.SelfTestMetrics.load1000Ms = Math.round(load1kMs);
+        MS.SelfTestMetrics.avgWork1000Ms = Number(avgWork1kMs.toFixed(2));
+        MS.SelfTestMetrics.fullRebuilds1000 = MS.RendererStats.fullRebuilds;
+        MS.SelfTestMetrics.patched1000 = MS.RendererStats.lastPatchedNodes;
+      }
+      assert("v28_tauri_cold_start_and_1000node_perf",
+        coldStartOk && nodeCnt1k >= 1000 && load1kMs < 2500 && inc1kOk && avgWork1kMs < 60,
+        "bootMs=" + bootMs + ", nodes=" + nodeCnt1k + ", loadMs=" + Math.round(load1kMs) +
+        ", fullRebuilds=" + MS.RendererStats.fullRebuilds + ", patched=" + MS.RendererStats.lastPatchedNodes +
+        ", avgWorkMs=" + avgWork1kMs.toFixed(2));
     } finally {
       for (const td of tempDirs) {
         try { await MS.Host.request("selftest.tempDir", { action: "cleanup", path: td }); } catch (_) {}
