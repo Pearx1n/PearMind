@@ -4,7 +4,7 @@
   <p><strong>快使用梨想，把你的想法都展示出来吧！</strong></p>
   <p>使用 <strong>Rust + Tauri 2.x（WebView2 / WKWebView）</strong> 打造的清新轻量跨平台桌面思维导图、大纲与 Visio 兼容创作套件</p>
   <p>
-    <img src="https://img.shields.io/badge/Version-v2.8.0-16A34A?style=flat-square" alt="Version v2.8.0" />
+    <img src="https://img.shields.io/badge/Version-v2.8.1-16A34A?style=flat-square" alt="Version v2.8.1" />
     <img src="https://img.shields.io/badge/Core-Rust%20%2B%20Tauri%202.x-orange?style=flat-square" alt="Rust + Tauri 2.x" />
     <img src="https://img.shields.io/badge/Platform-Windows%2011%20%7C%20macOS%20arm64%2Fx64-0078D4?style=flat-square" alt="Windows 11 and macOS arm64/x64" />
     <img src="https://img.shields.io/badge/Size-2.80%20MiB%20NSIS%20%7C%203.97%20MiB%20DMG-10B981?style=flat-square" alt="2.80 MiB NSIS / 3.97 MiB DMG" />

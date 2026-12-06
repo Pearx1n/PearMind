@@ -185,7 +185,7 @@ export const BORDER_COLOR_SWATCHES = [
 ];
 
 export const state = {
-  appVersion: "2.8.0",
+  appVersion: "2.8.1",
   bootStartMs: performance.now(),
   bootElapsedMs: 0,
   docs: [],
@@ -303,6 +303,38 @@ export function activeEntry() { return state.docs[state.activeDocIdx]; }
 export function activeDoc() { const e = activeEntry(); return e ? e.doc : null; }
 export function cloneDoc(doc) { return JSON.parse(JSON.stringify(doc)); }
 
+function cloneNodeLight(n) {
+  if (!n || typeof n !== "object") return n;
+  const copy = Object.assign({}, n);
+  if (n.style) copy.style = Object.assign({}, n.style);
+  if (n.task) copy.task = Object.assign({}, n.task);
+  if (n.leadIcon) copy.leadIcon = Object.assign({}, n.leadIcon);
+  if (n.layoutOverride) copy.layoutOverride = Object.assign({}, n.layoutOverride);
+  if (n.colorOverride) copy.colorOverride = Object.assign({}, n.colorOverride);
+  if (n.manualPos) copy.manualPos = Object.assign({}, n.manualPos);
+  if (Array.isArray(n.stickers)) copy.stickers = n.stickers.slice();
+  if (n.image) copy.image = Object.assign({}, n.image);
+  if (n.drawing) copy.drawing = Object.assign({}, n.drawing);
+  copy.children = Array.isArray(n.children) ? n.children.map(cloneNodeLight) : [];
+  return copy;
+}
+
+export function cloneDocLight(doc) {
+  if (!doc || typeof doc !== "object") return doc;
+  const copy = Object.assign({}, doc);
+  if (doc.layoutOverrides) copy.layoutOverrides = Object.assign({}, doc.layoutOverrides);
+  if (doc.root) copy.root = cloneNodeLight(doc.root);
+  if (Array.isArray(doc.associations)) copy.associations = doc.associations.map((a) => Object.assign({}, a));
+  if (Array.isArray(doc.summaries)) {
+    copy.summaries = doc.summaries.map((s) => {
+      const sc = Object.assign({}, s);
+      if (s.summaryNode) sc.summaryNode = cloneNodeLight(s.summaryNode);
+      return sc;
+    });
+  }
+  return copy;
+}
+
 export function showToast(msg) {
   const t = el("toast");
   if (!t) return;
@@ -410,7 +442,7 @@ export function recordUndo(actionLabel) {
   const entry = activeEntry();
   if (!entry) return;
   const maxUndo = getUndoLimit();
-  entry.undo.push({ label: actionLabel || "编辑导图", snapshot: cloneDoc(entry.doc), ts: Date.now() });
+  entry.undo.push({ label: actionLabel || "编辑导图", snapshot: cloneDocLight(entry.doc), ts: Date.now() });
   while (entry.undo.length > maxUndo) entry.undo.shift();
   entry.redo = [];
   entry.dirty = true;
@@ -427,7 +459,7 @@ export function undoSteps(count) {
     const item = entry.undo.pop();
     const prevDoc = item && item.snapshot ? item.snapshot : item;
     lastLabel = (item && item.label) || "编辑导图";
-    entry.redo.push({ label: lastLabel, snapshot: cloneDoc(entry.doc), ts: Date.now() });
+    entry.redo.push({ label: lastLabel, snapshot: cloneDocLight(entry.doc), ts: Date.now() });
     entry.doc = prevDoc;
   }
   entry.dirty = true;
@@ -448,7 +480,7 @@ export function redo() {
   const item = entry.redo.pop();
   const nextDoc = item && item.snapshot ? item.snapshot : item;
   const label = (item && item.label) || "编辑导图";
-  entry.undo.push({ label, snapshot: cloneDoc(entry.doc), ts: Date.now() });
+  entry.undo.push({ label, snapshot: cloneDocLight(entry.doc), ts: Date.now() });
   const maxUndo = getUndoLimit();
   while (entry.undo.length > maxUndo) entry.undo.shift();
   entry.doc = nextDoc;

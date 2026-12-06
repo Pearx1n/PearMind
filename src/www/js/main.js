@@ -245,7 +245,7 @@ export function renderAll(opts) {
 
   renderCanvas(opts);
   updateFloatingBar();
-  renderTabs();
+  if (!(opts && opts.skipTabs)) renderTabs();
   renderOutlinePane();
   if (!(opts && opts.skipInspector)) renderInspector();
   if (state.compareOpen) renderComparePane();
@@ -442,7 +442,6 @@ function setupToolbarAndButtons() {
   bind("btn-shortcuts-help", () => openShortcutsModal(state.settings.shortcuts, SHORTCUT_LABELS));
   bind("btn-contact", () => openContactDialog());
   bind("btn-settings", () => openSettingsModalTo("general"));
-  bind("btn-toolbar-settings", () => openSettingsModalTo("general"));
   bind("btn-tool-select", () => setToolMode("select"));
   bind("btn-tool-pan", () => setToolMode("pan"));
   bind("btn-zoom-in", () => { state.zoom = Math.min(3.5, state.zoom * 1.15); renderCanvas({ skipHostState: true }); updateFloatingBar(); });
@@ -552,7 +551,7 @@ function setupHostEvents() {
   if (mql && typeof mql.addEventListener === "function") {
     mql.addEventListener("change", (ev) => {
       state.systemDark = !!ev.matches;
-      if ((state.settings.uiThemeMode || "system") === "system") renderAll({ skipInspector: true });
+      if ((state.settings.uiThemeMode || "system") === "system") renderAll({ skipInspector: true, skipTabs: true });
     });
   }
   if (!isWebViewHost) return;
@@ -615,10 +614,10 @@ async function boot() {
   setupKeyboardAndPaste({ openSearchBar, closeSearchBar, saveActiveDocument, openDocumentDialog });
   setupHostEvents();
 
-  let ready = { appVersion: "2.8.0", settings: {}, recentFiles: [], hasStateFile: false, localState: {}, systemDark: false };
+  let ready = { appVersion: "2.8.1", settings: {}, recentFiles: [], hasStateFile: false, localState: {}, systemDark: false };
   try { ready = await Host.request("app.ready"); } catch (_) {}
 
-  state.appVersion = ready.appVersion || "2.8.0";
+  state.appVersion = ready.appVersion || "2.8.1";
   state.settings = Object.assign({}, state.settings, ready.settings || {});
   if (!ready.settings || !ready.settings.autoSaveV27Migrated) {
     state.settings.autoSaveEnabled = true;

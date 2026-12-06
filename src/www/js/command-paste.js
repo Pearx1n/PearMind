@@ -242,8 +242,8 @@ const FORMAT_LABELS = {
 };
 
 const SAMPLES = {
-  indent: "PearMind 2.7 发布计划\n    架构升级\n        ES 模块化拆分\n        DOMPurify XSS 消毒\n    核心功能\n        Typora 本地侧栏\n        浮动快捷控制栏\n        硬件调度器",
-  markdown: "# 产品季度规划\n## 用户增长\n### 社区内容运营\n### 邀请裂变激励\n## 稳定性建设\n### 1000 节点压测\n### Job Object 进程回收",
+  indent: "PearMind 2.8 发布计划\n    架构升级\n        Tauri 2.x 跨平台\n        DOMPurify XSS 消毒\n    核心功能\n        Typora 本地侧栏\n        浮动快捷控制栏\n        硬件负载调度",
+  markdown: "# 产品季度规划\n## 用户增长\n### 社区内容运营\n### 邀请裂变激励\n## 稳定性建设\n### 大图增量渲染\n### Job Object 进程回收",
   opml: '<?xml version="1.0" encoding="UTF-8"?>\n<opml version="2.0">\n  <body>\n    <outline text="OPML 导入示例">\n      <outline text="目标拆解">\n        <outline text="本周重点"/>\n      </outline>\n      <outline text="风险评估"/>\n    </outline>\n  </body>\n</opml>',
   freemind: '<map version="1.0.1">\n  <node TEXT="FreeMind 示例">\n    <node TEXT="思路发散"/>\n    <node TEXT="任务落地">\n      <node TEXT="里程碑 1"/>\n    </node>\n  </node>\n</map>'
 };

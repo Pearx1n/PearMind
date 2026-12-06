@@ -549,6 +549,56 @@ pub use plat::{
     http_post_json, is_system_dark_mode, open_external_url, open_local_path, reveal_in_explorer,
 };
 
+pub fn get_isolated_app_paths(root: &Path) -> AppPaths {
+    let docs = root.join("docs");
+    let _ = fs::create_dir_all(root);
+    let _ = fs::create_dir_all(&docs);
+    AppPaths {
+        settings_path: root.join("settings.json"),
+        recent_path: root.join("recent.json"),
+        local_dir: root.to_path_buf(),
+        state_path: root.join("state.json"),
+        default_docs_dir: docs,
+    }
+}
+
+fn is_stale_selftest_path(p: &str) -> bool {
+    let low = p.to_ascii_lowercase();
+    low.contains("pearmind-selftest-")
+        || low.contains("bench-1000")
+        || low.contains("bench1000")
+}
+
+pub fn purge_stale_selftest_records(paths: &AppPaths) {
+    if let Ok(raw) = fs::read_to_string(&paths.recent_path) {
+        if let Ok(list) = serde_json::from_str::<Vec<RecentFile>>(&raw) {
+            let orig_len = list.len();
+            let filtered: Vec<RecentFile> = list
+                .into_iter()
+                .filter(|x| !is_stale_selftest_path(&x.path) && !is_stale_selftest_path(&x.title))
+                .collect();
+            if filtered.len() != orig_len {
+                if let Ok(s) = serde_json::to_string_pretty(&filtered) {
+                    let _ = fs::write(&paths.recent_path, s.as_bytes());
+                }
+            }
+        }
+    }
+
+    if let Ok(raw) = fs::read_to_string(&paths.state_path) {
+        if let Ok(v) = serde_json::from_str::<Value>(&raw) {
+            let last_p = v
+                .get("lastFilePath")
+                .and_then(|s| s.as_str())
+                .unwrap_or("");
+            let last_n = v.get("fileName").and_then(|s| s.as_str()).unwrap_or("");
+            if is_stale_selftest_path(last_p) || is_stale_selftest_path(last_n) {
+                let _ = fs::remove_file(&paths.state_path);
+            }
+        }
+    }
+}
+
 pub fn load_local_state(paths: &AppPaths) -> (bool, Value) {
     if !paths.state_path.exists() {
         return (false, json!({}));

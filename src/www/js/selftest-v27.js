@@ -295,14 +295,16 @@ const MS = (window.MS = window.MS || {});
       }
       MS.App.state.docs[MS.App.state.activeDocIdx].dirty = false;
       const delTargetPath = MS.App.state.folderFiles[0] && MS.App.state.folderFiles[0].path;
+      const fsHierarchyOk = !!document.querySelector("#fs-scroll-list .fs-sec-title .fs-sec-count") &&
+        !!document.querySelector("#fs-scroll-list .fs-item.is-file .fs-item-ico");
       const delRes = delTargetPath ? await MS.Host.request("fs.deleteFile", { path: delTargetPath }) : null;
       const recycleDeletedOk = !!(delRes && delRes.recycleBin === true);
       MS.App.toggleFileSidebar(false);
       assert("v27_typora_sidebar_100files_and_guard",
         MS.App.state.folderFiles.length === 100 && fsLoadMs < 2500 && searchPlaceholderOk && fsBtnsSingleLine &&
-        filteredRows === 1 && unsavedGuardTriggered && recycleDeletedOk,
+        filteredRows === 1 && unsavedGuardTriggered && recycleDeletedOk && fsHierarchyOk,
         "count=" + MS.App.state.folderFiles.length + ", ms=" + fsLoadMs.toFixed(0) + ", ph=" + searchPlaceholderOk +
-        ", btnsOk=" + fsBtnsSingleLine + ", filtered=" + filteredRows + ", recycle=" + recycleDeletedOk);
+        ", btnsOk=" + fsBtnsSingleLine + ", filtered=" + filteredRows + ", recycle=" + recycleDeletedOk + ", hier=" + fsHierarchyOk);
 
       // V27-8: Hardware Scheduler Mode Transitions & Drag-Lock IPC + Degradation Lock (Requirement 6)
       await MS.Host.request("scheduler.setMode", { mode: "performance" });
@@ -444,13 +446,11 @@ const MS = (window.MS = window.MS || {});
       assert("v27_node_font_commit_persists", fbCommitOk && stCommitOk && domCnt === 1,
         "fbOk=" + fbCommitOk + ", stOk=" + stCommitOk + ", domCnt=" + domCnt + ", fbSvg=" + svgFontAfterFb + ", stSvg=" + svgFontAfterSt);
 
-      // V27-12: Settings Always-Visible Entry & Performance Tab Zero Horizontal Overflow
+      // V27-12: Single Settings Entry & Performance Tab Zero Horizontal Overflow
       const topSetBtn = document.getElementById("btn-settings");
       const tbSetBtn = document.getElementById("btn-toolbar-settings");
       const topSetR = topSetBtn ? topSetBtn.getBoundingClientRect() : null;
-      const tbSetR = tbSetBtn ? tbSetBtn.getBoundingClientRect() : null;
-      const setEntriesVisible = !!(topSetR && topSetR.width > 0 && topSetR.right <= window.innerWidth + 1 &&
-        tbSetR && tbSetR.width > 0 && tbSetR.right <= window.innerWidth + 1);
+      const setEntriesVisible = !!(topSetR && topSetR.width > 0 && topSetR.right <= window.innerWidth + 1 && !tbSetBtn);
       MS.App.openSettingsModalTo("performance");
       const setContentEl = document.getElementById("set-content");
       const spModeEl = document.getElementById("sp-perf-mode");
@@ -459,7 +459,8 @@ const MS = (window.MS = window.MS || {});
         spModeEl && dlgEl && spModeEl.getBoundingClientRect().right <= dlgEl.getBoundingClientRect().right + 1);
       MS.Modals.closeModal();
       assert("v271_settings_always_visible_and_perf_overflow", setEntriesVisible && noSetOverflow,
-        "entries=" + setEntriesVisible + ", noOverflow=" + noSetOverflow + ", cw=" + (setContentEl && setContentEl.clientWidth) + ", sw=" + (setContentEl && setContentEl.scrollWidth));
+        "singleEntry=" + setEntriesVisible + ", dupRemoved=" + (!tbSetBtn) + ", noOverflow=" + noSetOverflow +
+        ", cw=" + (setContentEl && setContentEl.clientWidth) + ", sw=" + (setContentEl && setContentEl.scrollWidth));
 
       // V27-13: v2.7.2 Undo Limit (10/30/50, Default 30) & History Panel, Window Zoom IPC & UI Font Size
       const origV272Settings = JSON.parse(JSON.stringify(MS.App.state.settings));
@@ -558,12 +559,14 @@ const MS = (window.MS = window.MS || {});
         try { await MS.Host.request("window.setZoom", { percent: 100 }); } catch (_) {}
       }
 
-      // V28-1: Tauri 2.x Cold-Start < 1.5s & 1000-Node Incremental Performance Acceptance
+      // V28-1: Tauri 2.x Cold-Start < 1.5s & 1000-Node Incremental Performance + RSS Delta
       const bootMs = MS.App.state.bootElapsedMs || 0;
       const coldStartOk = bootMs > 0 && bootMs < 1500;
       MS.App.state.isDraggingNode = false;
       MS.App.state.scheduler.pendingDegraded = false;
       MS.App.state.scheduler.effectiveDegraded = false;
+      const schedBefore1k = await MS.Host.request("scheduler.getStatus");
+      const rssBefore = Number((schedBefore1k && schedBefore1k.appRssMb) || 0);
       const tBuild1k0 = performance.now();
       const built1k = buildSyntheticDoc(1000, "千节点Tauri性能验收");
       const nodeCnt1k = countTreeNodes(built1k.doc.root);
@@ -571,6 +574,8 @@ const MS = (window.MS = window.MS || {});
       MS.App.openDocInTab(built1k.doc, null);
       await nextRaf();
       const load1kMs = performance.now() - tLoad1k0;
+      const schedAfter1k = await MS.Host.request("scheduler.getStatus");
+      const rssAfter = Number((schedAfter1k && schedAfter1k.appRssMb) || 0);
 
       MS.App.state.scheduler.pendingDegraded = false;
       MS.App.state.scheduler.effectiveDegraded = false;
@@ -599,6 +604,9 @@ const MS = (window.MS = window.MS || {});
         MS.SelfTestMetrics.avgWork1000Ms = Number(avgWork1kMs.toFixed(2));
         MS.SelfTestMetrics.fullRebuilds1000 = inc1kRebuilds;
         MS.SelfTestMetrics.patched1000 = inc1kPatched;
+        MS.SelfTestMetrics.rssBefore1000Mb = rssBefore;
+        MS.SelfTestMetrics.rssAfter1000Mb = rssAfter;
+        MS.SelfTestMetrics.rssDelta1000Mb = Number((rssAfter - rssBefore).toFixed(2));
       }
       assert("v28_tauri_cold_start_and_1000node_perf",
         coldStartOk && nodeCnt1k >= 1000 && load1kMs < 2500 && inc1kOk && avgWork1kMs < 60,

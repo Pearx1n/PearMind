@@ -242,13 +242,13 @@ export function openSettingsModal(settings, defaultShortcuts, shortcutLabels, ct
         '<div class="settings-card"><h4>自动保存（防崩溃数据保护）</h4>' +
           '<div class="field-row"><label>编辑后 1 秒自动防抖保存本地文件（默认开启）</label><input type="checkbox" id="sp-autosave" ' + (working.autoSaveEnabled !== false ? "checked" : "") + "/></div>" +
         "</div>" +
-        '<div class="settings-card"><h4>硬件负载感知与线程调度（GetSystemTimes / RAM）</h4>' +
+        '<div class="settings-card"><h4>硬件负载感知与画布降级调度</h4>' +
           '<div class="field-row"><label>调度模式</label><select id="sp-perf-mode" class="ctrl-select" style="width:min(340px,100%);max-width:100%;">' +
-            '<option value="balanced"' + (working.perfMode === "balanced" || !working.perfMode ? " selected" : "") + ">均衡模式（推荐 · CPU>80% 自动降级非关键任务）</option>" +
-            '<option value="performance"' + (working.perfMode === "performance" ? " selected" : "") + ">性能模式（跑满线程 · 适合千节点大图编辑）</option>" +
-            '<option value="powersave"' + (working.perfMode === "powersave" ? " selected" : "") + ">省电模式（限制后台线程 · 低功耗优先）</option>" +
+            '<option value="balanced"' + (working.perfMode === "balanced" || !working.perfMode ? " selected" : "") + ">均衡模式（推荐 · CPU>80% 自动降级视口裁剪）</option>" +
+            '<option value="performance"' + (working.perfMode === "performance" ? " selected" : "") + ">性能模式（优先画布全量渲染 · 适合千节点大图）</option>" +
+            '<option value="powersave"' + (working.perfMode === "powersave" ? " selected" : "") + ">省电模式（提前开启视口裁剪 · 低功耗优先）</option>" +
           "</select></div>" +
-          '<div class="field-row"><span>实时系统状态</span><span style="font-weight:600;color:var(--ms-accent);min-width:0;max-width:100%;text-align:right;overflow-wrap:anywhere;">CPU ' + Math.round(sch.cpuPercent || 0) + '% · RAM ' + Math.round(sch.memPercent || 0) + '% · 工作线程 ' + (sch.targetWorkers || 4) + "/" + (sch.logicalCores || 4) + (sch.degraded ? "（已自动降级）" : "") + "</span></div>" +
+          '<div class="field-row"><span>实时系统状态</span><span style="font-weight:600;color:var(--ms-accent);min-width:0;max-width:100%;text-align:right;overflow-wrap:anywhere;">CPU ' + Math.round(sch.cpuPercent || 0) + '% · RAM ' + Math.round(sch.memPercent || 0) + '% · 视口裁剪：' + (sch.degraded ? "已降级启用" : "待命") + "</span></div>" +
           '<pre id="sp-sched-log" style="margin:6px 0 0;padding:8px;border-radius:8px;background:var(--ms-surface);border:1px solid var(--ms-border);font-size:12px;max-width:100%;max-height:140px;overflow:auto;white-space:pre-wrap;word-break:break-all;overflow-wrap:anywhere;"></pre>' +
         "</div></div>";
       contentEl.querySelector("#sp-sched-log").textContent = logsTxt;
@@ -361,7 +361,7 @@ export function openSettingsModal(settings, defaultShortcuts, shortcutLabels, ct
 
     if (activeTab === "contact") {
       const ver = ctx.appVersion || state.appVersion;
-      contentEl.innerHTML = '<div class="settings-pane"><div class="contact-hero"><img class="contact-logo-img" src="icon.png" alt="PearMind" /><div><div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;"><span style="font-size:18px;font-weight:800;">PearMind</span><span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:var(--ms-accent-soft);color:var(--ms-accent);">v' + escHtml(ver) + '</span></div><div style="font-size:12px;color:var(--ms-text-muted);">Pear（梨）+ Mind（想）· 清新灵动的 Windows 11 思维导图</div></div></div>' +
+      contentEl.innerHTML = '<div class="settings-pane"><div class="contact-hero"><img class="contact-logo-img" src="icon.png" alt="PearMind" /><div><div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;"><span style="font-size:18px;font-weight:800;">PearMind</span><span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:var(--ms-accent-soft);color:var(--ms-accent);">v' + escHtml(ver) + '</span></div><div style="font-size:12px;color:var(--ms-text-muted);">Pear（梨）+ Mind（想）· 清新灵动的跨平台思维导图</div></div></div>' +
         '<div class="about-slogan-banner">快使用梨想，把你的想法都展示出来吧！</div>' +
         '<div class="contact-msg-box">如果你有软件使用的任何想法需要反馈，请邮箱联系我</div>' +
         '<div class="contact-email-card"><div><div style="font-size:11px;color:var(--ms-text-muted);">作者反馈邮箱</div><div class="contact-email-addr">pearmind@icloud.com</div></div><div style="display:flex;gap:8px;"><button type="button" class="secondary-btn" id="set-contact-copy">' + svgIcon("copy", 14) + '<span>复制邮箱</span></button><button type="button" class="primary-btn" id="set-contact-mailto">' + svgIcon("mail", 14) + '<span>发送邮件</span></button></div></div>' +
@@ -378,7 +378,7 @@ export function openSettingsModal(settings, defaultShortcuts, shortcutLabels, ct
       '<div class="field-row"><label>API Key</label><div style="display:flex;gap:6px;width:min(300px,100%);"><input type="' + (showKey ? "text" : "password") + '" id="sa-ai-key" class="ctrl-input" style="flex:1;min-width:0;" value="' + escHtml(working.aiApiKey) + '"/><button type="button" class="chip-btn" id="sa-toggle-key">' + (showKey ? "隐藏" : "显示") + "</button></div></div>" +
       '<div class="field-row"><label>模型</label><input type="text" id="sa-ai-model" class="ctrl-input" style="width:min(300px,100%);" value="' + escHtml(working.aiModel) + '"/></div>' +
       '</div><div class="settings-card"><h4>关于 PearMind</h4><div class="about-slogan-banner" style="margin-bottom:8px;">快使用梨想，把你的想法都展示出来吧！</div>' +
-      '<div style="font-size:12px;color:var(--ms-text-muted);">PearMind v' + escHtml(ver) + ' · Rust Win32 Job Object + 硬件负载调度 + 增量渲染引擎</div>' +
+      '<div style="font-size:12px;color:var(--ms-text-muted);">PearMind v' + escHtml(ver) + ' · Rust + Tauri 2.x 跨平台内核 + 硬件负载调度 + 增量渲染引擎</div>' +
       '<div class="about-credit-box" style="margin-top:8px;">本软件由 Google Antigravity 使用 Rust 语言开发，软件参照 Mac Store 中来自于开发者潘佳文的 MindSpace 开发，请支持大佬在 Mac 端订阅使用。</div></div></div>';
     contentEl.querySelector("#sa-ai-en").onchange = (e) => { working.aiEnabled = e.target.checked; };
     contentEl.querySelector("#sa-ai-ep").oninput = (e) => { working.aiEndpoint = e.target.value.trim(); };

@@ -132,11 +132,11 @@ function showFileContextMenu(x, y, fileObj) {
     } : null,
     fileObj ? {
       icon: "trash",
-      label: "删除文件（移至回收站）",
+      label: "删除文件（移至回收站 / 废纸篓）",
       danger: true,
       fn: async () => {
-        const confirmed = await openConfirmModal("移至回收站", "确定要将「" + fileObj.name + "」移至 Windows 回收站吗？", {
-          confirmLabel: "移至回收站",
+        const confirmed = await openConfirmModal("移至回收站 / 废纸篓", "确定要将「" + fileObj.name + "」移至系统回收站或废纸篓吗？", {
+          confirmLabel: "确认删除",
           danger: true
         });
         if (!confirmed) return;
@@ -144,7 +144,7 @@ function showFileContextMenu(x, y, fileObj) {
           await Host.request("fs.deleteFile", { path: fileObj.path });
           if (contextActions.onClosePath) contextActions.onClosePath(fileObj.path);
           await refreshFileSidebar();
-          showToast("已移至回收站：" + fileObj.name);
+          showToast("已移至回收站 / 废纸篓：" + fileObj.name);
         } catch (err) {
           showToast("删除失败：" + (err.message || err));
         }
@@ -256,11 +256,14 @@ export function renderFileSidebarList() {
   });
   const pHdr = document.createElement("div");
   pHdr.className = "fs-sec-title";
-  pHdr.innerHTML = svgIcon("pin", 12) + "<span>固定文件夹 (" + filteredPinned.length + ")</span>";
+  pHdr.innerHTML = '<span class="fs-sec-label">' + svgIcon("pin", 12) + '<span>固定文件夹</span></span><span class="fs-sec-count">' + filteredPinned.length + "</span>";
   frag.appendChild(pHdr);
   filteredPinned.forEach((folderPath) => {
     const row = document.createElement("div");
-    row.className = "fs-item" + (folderPath === state.currentFolder ? " active" : "");
+    row.className = "fs-item is-folder" + (folderPath === state.currentFolder ? " active" : "");
+    const ico = document.createElement("span");
+    ico.className = "fs-item-ico";
+    ico.innerHTML = svgIcon("folder", 14);
     const sp = document.createElement("span");
     sp.className = "fs-item-name";
     sp.textContent = formatPinnedDisplayName(folderPath, pinnedAll);
@@ -276,6 +279,7 @@ export function renderFileSidebarList() {
       persistSettings();
       renderFileSidebarList();
     };
+    row.appendChild(ico);
     row.appendChild(sp);
     row.appendChild(unpin);
     row.onclick = () => refreshFileSidebar(folderPath);
@@ -288,15 +292,19 @@ export function renderFileSidebarList() {
   if (recents.length) {
     const rHdr = document.createElement("div");
     rHdr.className = "fs-sec-title";
-    rHdr.innerHTML = svgIcon("clock", 12) + "<span>最近打开</span>";
+    rHdr.innerHTML = '<span class="fs-sec-label">' + svgIcon("clock", 12) + '<span>最近打开</span></span><span class="fs-sec-count">' + recents.length + "</span>";
     frag.appendChild(rHdr);
     recents.forEach((rf) => {
       const row = document.createElement("div");
-      row.className = "fs-item" + (activePath && activePath.toLowerCase() === String(rf.path || "").toLowerCase() ? " active" : "");
+      row.className = "fs-item is-file" + (activePath && activePath.toLowerCase() === String(rf.path || "").toLowerCase() ? " active" : "");
+      const ico = document.createElement("span");
+      ico.className = "fs-item-ico";
+      ico.innerHTML = svgIcon("fileText", 14);
       const sp = document.createElement("span");
       sp.className = "fs-item-name";
       sp.textContent = rf.title || rf.path;
       sp.title = rf.path;
+      row.appendChild(ico);
       row.appendChild(sp);
       row.onclick = () => switchToLocalFile(rf.path);
       row.oncontextmenu = (e) => { e.preventDefault(); showFileContextMenu(e.clientX, e.clientY, { path: rf.path, name: rf.title || rf.path }); };
@@ -308,14 +316,17 @@ export function renderFileSidebarList() {
   const filteredFiles = (state.folderFiles || []).filter((f) => !searchQuery || f.name.toLowerCase().indexOf(searchQuery) >= 0);
   const fHdr = document.createElement("div");
   fHdr.className = "fs-sec-title";
-  fHdr.innerHTML = svgIcon("fileText", 12) + "<span></span>";
-  fHdr.querySelector("span").textContent = curFolderName + " (" + filteredFiles.length + ")";
+  fHdr.innerHTML = '<span class="fs-sec-label">' + svgIcon("folderOpen", 12) + '<span class="fs-sec-folder-name"></span></span><span class="fs-sec-count">' + filteredFiles.length + "</span>";
+  fHdr.querySelector(".fs-sec-folder-name").textContent = curFolderName;
   frag.appendChild(fHdr);
 
   filteredFiles.forEach((f) => {
     const row = document.createElement("div");
-    row.className = "fs-item" + (activePath && activePath.toLowerCase() === String(f.path || "").toLowerCase() ? " active" : "");
+    row.className = "fs-item is-file" + (activePath && activePath.toLowerCase() === String(f.path || "").toLowerCase() ? " active" : "");
     row.setAttribute("data-sidebar-file", f.path);
+    const ico = document.createElement("span");
+    ico.className = "fs-item-ico";
+    ico.innerHTML = svgIcon("fileText", 14);
     const sp = document.createElement("span");
     sp.className = "fs-item-name";
     sp.textContent = f.name;
@@ -323,6 +334,7 @@ export function renderFileSidebarList() {
     const meta = document.createElement("span");
     meta.className = "fs-item-meta";
     meta.textContent = f.modifiedMs ? new Date(f.modifiedMs).toLocaleDateString("zh-CN", { month: "numeric", day: "numeric" }) : "";
+    row.appendChild(ico);
     row.appendChild(sp);
     row.appendChild(meta);
     row.onclick = () => switchToLocalFile(f.path);

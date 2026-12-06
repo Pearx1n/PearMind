@@ -20,6 +20,7 @@ pub struct AppState {
     pub selftest_report: Option<PathBuf>,
     pub job_hold_file: Option<PathBuf>,
     pub ephemeral_wv2_dir: Option<PathBuf>,
+    pub ephemeral_app_dir: Option<PathBuf>,
     pub is_headless: bool,
     pub is_dirty: AtomicBool,
     pub force_close: AtomicBool,
@@ -52,7 +53,7 @@ pub fn app_ready(state: State<'_, AppState>) -> Result<Value, String> {
 
     if let Some(ref hold_p) = state.job_hold_file {
         let hold_path = hold_p.clone();
-        state.scheduler.spawn_task(move || {
+        std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(800));
             let root_pid = std::process::id();
             let children = job::collect_descendant_pids(root_pid);
@@ -136,6 +137,7 @@ pub fn settings_save(state: State<'_, AppState>, payload: Option<Value>) -> Resu
 
 #[tauri::command]
 pub fn scheduler_get_status(state: State<'_, AppState>) -> Result<Value, String> {
+    let _ = state.scheduler.sample_memory_now();
     Ok(state.scheduler.status_json())
 }
 

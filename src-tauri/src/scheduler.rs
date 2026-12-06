@@ -4,7 +4,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter};
@@ -34,19 +34,10 @@ impl PerfMode {
     }
 }
 
-struct TaskQueueState {
-    tasks: VecDeque<Box<dyn FnOnce() + Send>>,
-    shutting_down: bool,
-    target_workers: usize,
-    active_workers: usize,
-    priority_below: bool,
-}
-
 struct MetricsState {
     mode: PerfMode,
     logical_cores: usize,
     target_workers: usize,
-    active_workers: usize,
     cpu_percent: f32,
     mem_percent: f32,
     avail_ram_mb: u64,
@@ -61,8 +52,8 @@ struct MetricsState {
 
 #[derive(Clone)]
 pub struct HardwareScheduler {
-    queue: Arc<(Mutex<TaskQueueState>, Condvar)>,
     metrics: Arc<Mutex<MetricsState>>,
+    shutting_down: Arc<AtomicBool>,
     dragging: Arc<AtomicBool>,
     app: AppHandle,
 }
@@ -74,9 +65,8 @@ mod sampler_imp {
     use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
     use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     use windows::Win32::System::Threading::{
-        GetCurrentProcess, GetCurrentThread, GetSystemTimes, OpenProcess, SetThreadPriority,
-        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ, THREAD_PRIORITY_BELOW_NORMAL,
-        THREAD_PRIORITY_NORMAL,
+        GetCurrentProcess, GetSystemTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        PROCESS_VM_READ,
     };
 
     pub struct CpuSampler {
@@ -185,17 +175,6 @@ mod sampler_imp {
             )
         }
     }
-
-    pub fn set_worker_priority(below: bool) {
-        unsafe {
-            let prio = if below {
-                THREAD_PRIORITY_BELOW_NORMAL
-            } else {
-                THREAD_PRIORITY_NORMAL
-            };
-            let _ = SetThreadPriority(GetCurrentThread(), prio);
-        }
-    }
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -253,11 +232,9 @@ mod sampler_imp {
             )
         }
     }
-
-    pub fn set_worker_priority(_below: bool) {}
 }
 
-fn compute_policy(mode: PerfMode, cores: usize, cpu: f32, mem: f32, was_degraded: bool) -> (usize, bool, bool) {
+fn compute_policy(mode: PerfMode, cores: usize, cpu: f32, mem: f32, was_degraded: bool) -> (usize, bool) {
     match mode {
         PerfMode::Performance => {
             let w = cores.clamp(2, 16);
@@ -266,7 +243,7 @@ fn compute_policy(mode: PerfMode, cores: usize, cpu: f32, mem: f32, was_degraded
             } else {
                 cpu > 92.0 || mem > 92.0
             };
-            (w, deg, false)
+            (w, deg)
         }
         PerfMode::Powersave => {
             let deg = if was_degraded {
@@ -275,7 +252,7 @@ fn compute_policy(mode: PerfMode, cores: usize, cpu: f32, mem: f32, was_degraded
                 cpu > 60.0 || mem > 80.0
             };
             let w = if deg { 1 } else { 2.min(cores.max(1)) };
-            (w, deg, true)
+            (w, deg)
         }
         PerfMode::Balanced => {
             let deg = if was_degraded {
@@ -290,7 +267,7 @@ fn compute_policy(mode: PerfMode, cores: usize, cpu: f32, mem: f32, was_degraded
             } else {
                 (cores / 2).max(2)
             };
-            (w, deg, deg)
+            (w, deg)
         }
     }
 }
@@ -303,21 +280,10 @@ impl HardwareScheduler {
         let _ = fs::create_dir_all(&log_dir);
 
         let sched = Self {
-            queue: Arc::new((
-                Mutex::new(TaskQueueState {
-                    tasks: VecDeque::new(),
-                    shutting_down: false,
-                    target_workers: init_workers,
-                    active_workers: 0,
-                    priority_below: false,
-                }),
-                Condvar::new(),
-            )),
             metrics: Arc::new(Mutex::new(MetricsState {
                 mode: PerfMode::Balanced,
                 logical_cores: cores,
                 target_workers: init_workers,
-                active_workers: init_workers,
                 cpu_percent: 0.0,
                 mem_percent: 0.0,
                 avail_ram_mb: 0,
@@ -329,15 +295,15 @@ impl HardwareScheduler {
                 logs: VecDeque::with_capacity(64),
                 log_path: Some(log_path),
             })),
+            shutting_down: Arc::new(AtomicBool::new(false)),
             dragging: Arc::new(AtomicBool::new(false)),
             app,
         };
 
         sched.append_log(&format!(
-            "[Scheduler] init cores={} mode=balanced workers={}",
+            "[Scheduler] init cores={} mode=balanced advisory_budget={}",
             cores, init_workers
         ));
-        sched.reconcile_workers();
         sched.spawn_sampler();
         sched
     }
@@ -346,89 +312,58 @@ impl HardwareScheduler {
         self.dragging.store(is_dragging, Ordering::Relaxed);
     }
 
-    pub fn spawn_task<F: FnOnce() + Send + 'static>(&self, f: F) {
-        let (lock, cvar) = &*self.queue;
-        let mut st = lock.lock().unwrap();
-        st.tasks.push_back(Box::new(f));
-        cvar.notify_one();
-    }
-
     pub fn set_mode(&self, mode: PerfMode) {
-        let (cpu, mem, was_deg, cores, old_mode, old_w) = {
-            let m = self.metrics.lock().unwrap();
-            (
-                m.simulated_cpu.unwrap_or(m.cpu_percent),
-                m.mem_percent,
-                m.degraded,
-                m.logical_cores,
-                m.mode,
-                m.target_workers,
-            )
-        };
-        let (new_w, new_deg, below) = compute_policy(mode, cores, cpu, mem, was_deg);
-        {
-            let mut q = self.queue.0.lock().unwrap();
-            q.target_workers = new_w;
-            q.priority_below = below;
-            self.queue.1.notify_all();
-        }
-        {
+        let log_line = {
             let mut m = self.metrics.lock().unwrap();
+            let cpu = m.simulated_cpu.unwrap_or(m.cpu_percent);
+            let old_mode = m.mode;
+            let old_w = m.target_workers;
+            let (new_w, new_deg) = compute_policy(mode, m.logical_cores, cpu, m.mem_percent, m.degraded);
             m.mode = mode;
             m.target_workers = new_w;
             m.degraded = new_deg;
-        }
-        self.reconcile_workers();
-        self.append_log(&format!(
-            "[Scheduler] mode_switch {}->{} cpu={:.1}% mem={:.0}% workers={}->{} degraded={}",
-            old_mode.as_str(),
-            mode.as_str(),
-            cpu,
-            mem,
-            old_w,
-            new_w,
-            new_deg
-        ));
+            format!(
+                "[Scheduler] mode_switch {}->{} cpu={:.1}% mem={:.0}% budget={}->{} degraded={}",
+                old_mode.as_str(),
+                mode.as_str(),
+                cpu,
+                m.mem_percent,
+                old_w,
+                new_w,
+                new_deg
+            )
+        };
+        self.append_log(&log_line);
         self.push_tick_to_ui();
     }
 
     pub fn set_simulated_cpu(&self, sim: Option<f32>) {
-        let (mode, cores, mem, was_deg, old_w) = {
+        let log_line = {
             let mut m = self.metrics.lock().unwrap();
             m.simulated_cpu = sim;
-            (m.mode, m.logical_cores, m.mem_percent, m.degraded, m.target_workers)
-        };
-        let eff_cpu = sim.unwrap_or(12.0);
-        let (new_w, new_deg, below) = compute_policy(mode, cores, eff_cpu, mem, was_deg);
-        {
-            let mut q = self.queue.0.lock().unwrap();
-            q.target_workers = new_w;
-            q.priority_below = below;
-            self.queue.1.notify_all();
-        }
-        {
-            let mut m = self.metrics.lock().unwrap();
+            let eff_cpu = sim.unwrap_or(12.0);
+            let old_w = m.target_workers;
+            let (new_w, new_deg) = compute_policy(m.mode, m.logical_cores, eff_cpu, m.mem_percent, m.degraded);
             m.cpu_percent = eff_cpu;
             m.target_workers = new_w;
             m.degraded = new_deg;
-        }
-        self.reconcile_workers();
-        self.append_log(&format!(
-            "[Scheduler] load_sample sim={:?} cpu={:.1}% workers={}->{} degraded={}",
-            sim, eff_cpu, old_w, new_w, new_deg
-        ));
+            format!(
+                "[Scheduler] load_sample sim={:?} cpu={:.1}% budget={}->{} degraded={}",
+                sim, eff_cpu, old_w, new_w, new_deg
+            )
+        };
+        self.append_log(&log_line);
         self.push_tick_to_ui();
     }
 
     pub fn status_json(&self) -> Value {
         let m = self.metrics.lock().unwrap();
-        let active_w = self.queue.0.lock().unwrap().active_workers;
         let logs: Vec<String> = m.logs.iter().cloned().collect();
         json!({
             "mode": m.mode.as_str(),
             "logicalCores": m.logical_cores,
             "targetWorkers": m.target_workers,
-            "activeWorkers": active_w.max(m.active_workers),
+            "activeWorkers": if m.degraded { 1 } else { m.target_workers },
             "cpuPercent": (m.cpu_percent * 10.0).round() / 10.0,
             "memPercent": m.mem_percent.round(),
             "availRamMb": m.avail_ram_mb,
@@ -440,11 +375,19 @@ impl HardwareScheduler {
         })
     }
 
+    pub fn sample_memory_now(&self) -> f64 {
+        let mut sampler = sampler_imp::CpuSampler::new();
+        let (_, _, _, _, rss_mb, peak_mb) = sampler.sample();
+        let mut m = self.metrics.lock().unwrap();
+        m.app_rss_mb = rss_mb;
+        if peak_mb > m.app_peak_rss_mb {
+            m.app_peak_rss_mb = peak_mb;
+        }
+        rss_mb
+    }
+
     pub fn shutdown(&self) {
-        let (lock, cvar) = &*self.queue;
-        let mut st = lock.lock().unwrap();
-        st.shutting_down = true;
-        cvar.notify_all();
+        self.shutting_down.store(true, Ordering::Relaxed);
     }
 
     fn append_log(&self, line: &str) {
@@ -468,62 +411,6 @@ impl HardwareScheduler {
         }
     }
 
-    fn reconcile_workers(&self) {
-        let need_spawn = {
-            let mut q = self.queue.0.lock().unwrap();
-            if q.active_workers < q.target_workers && !q.shutting_down {
-                let diff = q.target_workers - q.active_workers;
-                q.active_workers += diff;
-                diff
-            } else {
-                0
-            }
-        };
-
-        for _ in 0..need_spawn {
-            let q_arc = self.queue.clone();
-            let m_arc = self.metrics.clone();
-            let spawned = thread::Builder::new()
-                .name("pearmind-worker".into())
-                .spawn(move || {
-                    let mut cur_below = false;
-                    loop {
-                        let task_opt = {
-                            let (lock, cvar) = &*q_arc;
-                            let mut st = lock.lock().unwrap();
-                            while st.tasks.is_empty() && !st.shutting_down && st.active_workers <= st.target_workers {
-                                st = cvar.wait(st).unwrap();
-                            }
-                            if st.shutting_down || (st.tasks.is_empty() && st.active_workers > st.target_workers) {
-                                st.active_workers = st.active_workers.saturating_sub(1);
-                                let aw = st.active_workers;
-                                drop(st);
-                                m_arc.lock().unwrap().active_workers = aw;
-                                return;
-                            }
-                            if st.priority_below != cur_below {
-                                cur_below = st.priority_below;
-                                sampler_imp::set_worker_priority(cur_below);
-                            }
-                            st.tasks.pop_front()
-                        };
-                        if let Some(task) = task_opt {
-                            task();
-                        }
-                    }
-                });
-            if let Err(e) = spawned {
-                {
-                    let mut q = self.queue.0.lock().unwrap();
-                    q.active_workers = q.active_workers.saturating_sub(1);
-                }
-                self.append_log(&format!("[Scheduler] worker spawn failed: {}", e));
-            }
-        }
-        let aw = self.queue.0.lock().unwrap().active_workers;
-        self.metrics.lock().unwrap().active_workers = aw;
-    }
-
     fn push_tick_to_ui(&self) {
         let _ = self.app.emit("scheduler:tick", self.status_json());
     }
@@ -534,7 +421,7 @@ impl HardwareScheduler {
             let mut sampler = sampler_imp::CpuSampler::new();
             loop {
                 thread::sleep(Duration::from_millis(1400));
-                if sched.queue.0.lock().unwrap().shutting_down {
+                if sched.shutting_down.load(Ordering::Relaxed) {
                     break;
                 }
                 let (raw_cpu, mem_pct, avail_mb, total_mb, rss_mb, peak_mb) = sampler.sample();
@@ -555,19 +442,13 @@ impl HardwareScheduler {
                     } else {
                         let old_w = m.target_workers;
                         let old_deg = m.degraded;
-                        let (new_w, new_deg, below) =
+                        let (new_w, new_deg) =
                             compute_policy(m.mode, m.logical_cores, cpu, mem_pct, old_deg);
                         m.target_workers = new_w;
                         m.degraded = new_deg;
-                        {
-                            let mut q = sched.queue.0.lock().unwrap();
-                            q.target_workers = new_w;
-                            q.priority_below = below;
-                            sched.queue.1.notify_all();
-                        }
                         if new_w != old_w || new_deg != old_deg {
                             Some(format!(
-                                "[Scheduler] auto mode={} cpu={:.1}% mem={:.0}% workers={}->{} degraded={}",
+                                "[Scheduler] auto mode={} cpu={:.1}% mem={:.0}% budget={}->{} degraded={}",
                                 m.mode.as_str(),
                                 cpu,
                                 mem_pct,
@@ -581,7 +462,6 @@ impl HardwareScheduler {
                     }
                 };
                 if let Some(log_line) = transition_log {
-                    sched.reconcile_workers();
                     sched.append_log(&log_line);
                 }
                 sched.push_tick_to_ui();

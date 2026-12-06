@@ -2,9 +2,9 @@ name: PearMind Cross-Platform Tauri Build & Verification
 
 on:
   push:
-    branches: [ main, tauri-v2.8 ]
+    branches: [ main, 'v2.*' ]
   pull_request:
-    branches: [ main, tauri-v2.8 ]
+    branches: [ main, 'v2.*' ]
   workflow_dispatch:
 
 jobs:
@@ -26,6 +26,10 @@ jobs:
           $tauriConf = Get-Content src-tauri\tauri.conf.json -Raw | ConvertFrom-Json
           if ($tauriConf.version -ne $ver) {
             throw "tauri.conf.json version ($($tauriConf.version)) does not match VERSION ($ver)"
+          }
+          $readme = Get-Content README.md -Raw
+          if ($readme -notmatch ("Version-v" + [regex]::Escape($ver))) {
+            throw "README.md version badge does not match VERSION ($ver)"
           }
           Write-Host "Verified VERSION = $ver"
 
@@ -78,6 +82,7 @@ jobs:
           VER="$(tr -d '[:space:]' < VERSION)"
           grep -q "version = \"${VER}\"" Cargo.toml
           python3 -c 'import json,sys; d=json.load(open("src-tauri/tauri.conf.json")); assert d["version"]==sys.argv[1]' "$VER"
+          grep -q "Version-v${VER}" README.md
           echo "Verified VERSION = $VER"
 
       - name: Setup Rust Toolchain (aarch64-apple-darwin)
@@ -180,6 +185,7 @@ jobs:
           VER="$(tr -d '[:space:]' < VERSION)"
           grep -q "version = \"${VER}\"" Cargo.toml
           python3 -c 'import json,sys; d=json.load(open("src-tauri/tauri.conf.json")); assert d["version"]==sys.argv[1]' "$VER"
+          grep -q "Version-v${VER}" README.md
           echo "Verified VERSION = $VER"
 
       - name: Setup Rust Toolchain (x86_64-apple-darwin)

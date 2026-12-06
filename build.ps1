@@ -14,6 +14,10 @@ $TauriConf = Get-Content (Join-Path $Root "src-tauri\tauri.conf.json") -Raw -Enc
 if ($TauriConf.version -ne $Version) {
     throw "src-tauri/tauri.conf.json version ($($TauriConf.version)) does not match VERSION ($Version)."
 }
+$ReadmeRaw = Get-Content (Join-Path $Root "README.md") -Raw -Encoding UTF8
+if ($ReadmeRaw -notmatch ("Version-v" + [regex]::Escape($Version))) {
+    throw "README.md version badge does not match VERSION ($Version)."
+}
 
 Write-Host "=== Building PearMind v$Version (Tauri 2.x x86_64-pc-windows-msvc) ==="
 

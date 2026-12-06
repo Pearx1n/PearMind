@@ -24,7 +24,14 @@ pub fn run(cfg: AppLaunchConfig) {
     let is_headless = is_selftest || cfg.job_hold_file.is_some();
     let is_ephemeral_wv2 = is_headless && cfg.job_hold_file.is_none();
 
-    let paths = bridge::get_app_paths();
+    let (paths, ephemeral_app_dir) = if is_headless {
+        let tmp_app = std::env::temp_dir().join(format!("PearMind-SelfTest-AppData-{}", std::process::id()));
+        (bridge::get_isolated_app_paths(&tmp_app), Some(tmp_app))
+    } else {
+        let p = bridge::get_app_paths();
+        bridge::purge_stale_selftest_records(&p);
+        (p, None)
+    };
     let saved_settings = bridge::load_settings(&paths);
 
     #[cfg(target_os = "windows")]
@@ -52,6 +59,7 @@ pub fn run(cfg: AppLaunchConfig) {
     let selftest_finished = Arc::new(AtomicBool::new(false));
     let selftest_finished_setup = selftest_finished.clone();
     let wv2_dir_for_exit = if is_ephemeral_wv2 { wv2_data_dir.clone() } else { None };
+    let app_dir_for_exit = ephemeral_app_dir.clone();
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -68,6 +76,7 @@ pub fn run(cfg: AppLaunchConfig) {
                 selftest_report: cfg.selftest_report,
                 job_hold_file: cfg.job_hold_file,
                 ephemeral_wv2_dir: wv2_dir_for_exit.clone(),
+                ephemeral_app_dir: app_dir_for_exit.clone(),
                 is_headless,
                 is_dirty: AtomicBool::new(false),
                 force_close: AtomicBool::new(false),
@@ -254,6 +263,9 @@ pub fn run(cfg: AppLaunchConfig) {
                 job::terminate_descendant_webview_processes();
                 if let Some(ref tmp_dir) = st.ephemeral_wv2_dir {
                     let _ = fs::remove_dir_all(tmp_dir);
+                }
+                if let Some(ref tmp_app) = st.ephemeral_app_dir {
+                    let _ = fs::remove_dir_all(tmp_app);
                 }
             }
         }
