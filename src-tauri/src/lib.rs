@@ -166,7 +166,7 @@ pub fn run(cfg: AppLaunchConfig) {
                 if let Some(state) = window.try_state::<AppState>() {
                     if !state.force_close.load(Ordering::SeqCst) && !state.is_headless {
                         api.prevent_close();
-                        let _ = window.emit("host.requestClose", json!({}));
+                        let _ = window.emit("host:requestClose", json!({}));
                         if !state.is_dirty.load(Ordering::SeqCst) {
                             let win_cb = window.clone();
                             let app_cb = window.app_handle().clone();
@@ -185,7 +185,7 @@ pub fn run(cfg: AppLaunchConfig) {
             }
             WindowEvent::ThemeChanged(theme) => {
                 let is_dark = matches!(theme, Theme::Dark);
-                let _ = window.emit("host.systemThemeChanged", json!({ "systemDark": is_dark }));
+                let _ = window.emit("host:systemThemeChanged", json!({ "systemDark": is_dark }));
             }
             _ => {}
         })
@@ -240,7 +240,7 @@ pub fn run(cfg: AppLaunchConfig) {
                             *st.startup_file.lock().unwrap() = Some(path.clone());
                         }
                         let _ = app_handle.emit(
-                            "host.openFile",
+                            "host:openFile",
                             json!({ "path": path.to_string_lossy() }),
                         );
                         break;

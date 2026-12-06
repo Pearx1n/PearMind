@@ -525,7 +525,7 @@ impl HardwareScheduler {
     }
 
     fn push_tick_to_ui(&self) {
-        let _ = self.app.emit("scheduler.tick", self.status_json());
+        let _ = self.app.emit("scheduler:tick", self.status_json());
     }
 
     fn spawn_sampler(&self) {

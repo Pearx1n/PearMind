@@ -556,19 +556,19 @@ function setupHostEvents() {
     });
   }
   if (!isWebViewHost) return;
-  Host.on("scheduler.tick", (payload) => {
+  Host.on("scheduler:tick", (payload) => {
     if (!payload) return;
     Object.assign(state.scheduler, payload);
     state.scheduler.pendingDegraded = !!payload.degraded;
     if (!state.isDraggingNode) state.scheduler.effectiveDegraded = state.scheduler.pendingDegraded;
     updatePerfBadge();
   });
-  Host.on("host.systemThemeChanged", (payload) => {
+  Host.on("host:systemThemeChanged", (payload) => {
     if (!payload) return;
     state.systemDark = !!payload.systemDark;
     if ((state.settings.uiThemeMode || "system") === "system") renderAll({ skipInspector: true });
   });
-  Host.on("host.requestClose", async () => {
+  Host.on("host:requestClose", async () => {
     commitInlineEdit();
     const ok = await guardUnsavedAction(activeEntry());
     if (ok) {
@@ -576,7 +576,7 @@ function setupHostEvents() {
       Host.send("window.confirmClose");
     }
   });
-  Host.on("host.openFile", (payload) => {
+  Host.on("host:openFile", (payload) => {
     if (payload && payload.path) openDocumentByPath(payload.path);
   });
 }

@@ -3,7 +3,7 @@
   "productName": "PearMind",
   "mainBinaryName": "PearMind",
   "version": "2.8.0",
-  "identifier": "com.pearmind.app",
+  "identifier": "com.pearmind.desktop",
   "build": {
     "frontendDist": "../src/www"
   },

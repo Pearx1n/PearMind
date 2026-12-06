@@ -36,10 +36,12 @@ export const Host = {
     }
   },
   on(type, fn) {
+    const evName = String(type || "").replace(/\./g, ":");
     eventListeners[type] = fn;
+    eventListeners[evName] = fn;
     if (isTauriHost && window.__TAURI__.event && typeof window.__TAURI__.event.listen === "function") {
-      window.__TAURI__.event.listen(type, (ev) => {
-        if (eventListeners[type]) eventListeners[type]((ev && ev.payload) || {});
+      window.__TAURI__.event.listen(evName, (ev) => {
+        if (eventListeners[evName]) eventListeners[evName]((ev && ev.payload) || {});
       });
     }
   },

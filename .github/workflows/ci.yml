@@ -122,17 +122,26 @@ jobs:
           mkdir -p build dist
           REPORT="$PWD/build/selftest-macos-arm64.json"
           rm -f "$REPORT"
+          set +e
           "$APP_BIN" --self-test "$REPORT"
-          python3 - <<'PY' "$REPORT"
-          import json, sys
-          with open(sys.argv[1], "r", encoding="utf-8") as f:
+          TEST_EXIT=$?
+          set -e
+          python3 - <<'PY' "$REPORT" "$TEST_EXIT"
+          import json, os, sys
+          report_path, exit_code = sys.argv[1], int(sys.argv[2])
+          if not os.path.exists(report_path):
+              print(f"Missing report at {report_path} (exit code {exit_code})")
+              sys.exit(exit_code or 1)
+          with open(report_path, "r", encoding="utf-8") as f:
               data = json.load(f)
           print("macOS arm64 self-test:", json.dumps({
+              "exitCode": exit_code,
               "passed": data.get("passed"),
               "totalChecks": data.get("totalChecks"),
               "metrics": data.get("metrics"),
               "errors": data.get("errors"),
           }, ensure_ascii=False, indent=2))
+          assert exit_code == 0, f"Process exited with code {exit_code}"
           assert data.get("passed") is True, f"Self-test failed: {data.get('errors')}"
           assert int(data.get("totalChecks", 0)) >= 70, f"Expected >= 70 checks, got {data.get('totalChecks')}"
           PY
