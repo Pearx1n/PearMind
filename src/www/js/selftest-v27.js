@@ -311,6 +311,8 @@ const MS = (window.MS = window.MS || {});
       const stSched = await MS.Host.request("scheduler.getStatus");
       const logsStr = (stSched && Array.isArray(stSched.logs) ? stSched.logs : []).join("\n");
       const dragOn = await MS.Host.request("scheduler.setDragging", { dragging: true });
+      MS.App.state.scheduler.pendingDegraded = false;
+      MS.App.state.scheduler.effectiveDegraded = false;
       MS.App.state.isDraggingNode = true;
       const simHigh = await MS.Host.request("scheduler.simulateHighLoad", { cpuPercent: 95 });
       await sleepMs(60);
@@ -559,6 +561,9 @@ const MS = (window.MS = window.MS || {});
       // V28-1: Tauri 2.x Cold-Start < 1.5s & 1000-Node Incremental Performance Acceptance
       const bootMs = MS.App.state.bootElapsedMs || 0;
       const coldStartOk = bootMs > 0 && bootMs < 1500;
+      MS.App.state.isDraggingNode = false;
+      MS.App.state.scheduler.pendingDegraded = false;
+      MS.App.state.scheduler.effectiveDegraded = false;
       const tBuild1k0 = performance.now();
       const built1k = buildSyntheticDoc(1000, "千节点Tauri性能验收");
       const nodeCnt1k = countTreeNodes(built1k.doc.root);
@@ -567,11 +572,15 @@ const MS = (window.MS = window.MS || {});
       await nextRaf();
       const load1kMs = performance.now() - tLoad1k0;
 
+      MS.App.state.scheduler.pendingDegraded = false;
+      MS.App.state.scheduler.effectiveDegraded = false;
       MS.RendererStats.reset();
       const leaf1k = MS.App.findNodeInDoc(built1k.doc, built1k.leafIds[0]).node;
       leaf1k.title = leaf1k.title + "!";
       MS.App.renderAll({ skipHostState: true });
-      const inc1kOk = MS.RendererStats.fullRebuilds === 0 && MS.RendererStats.lastPatchedNodes === 1;
+      const inc1kRebuilds = MS.RendererStats.fullRebuilds;
+      const inc1kPatched = MS.RendererStats.lastPatchedNodes;
+      const inc1kOk = inc1kRebuilds === 0 && inc1kPatched === 1;
 
       let work1kTotalMs = 0;
       for (let f = 0; f < 15; f++) {
@@ -588,13 +597,13 @@ const MS = (window.MS = window.MS || {});
         MS.SelfTestMetrics.build1000Ms = Math.round(performance.now() - tBuild1k0 - load1kMs);
         MS.SelfTestMetrics.load1000Ms = Math.round(load1kMs);
         MS.SelfTestMetrics.avgWork1000Ms = Number(avgWork1kMs.toFixed(2));
-        MS.SelfTestMetrics.fullRebuilds1000 = MS.RendererStats.fullRebuilds;
-        MS.SelfTestMetrics.patched1000 = MS.RendererStats.lastPatchedNodes;
+        MS.SelfTestMetrics.fullRebuilds1000 = inc1kRebuilds;
+        MS.SelfTestMetrics.patched1000 = inc1kPatched;
       }
       assert("v28_tauri_cold_start_and_1000node_perf",
         coldStartOk && nodeCnt1k >= 1000 && load1kMs < 2500 && inc1kOk && avgWork1kMs < 60,
         "bootMs=" + bootMs + ", nodes=" + nodeCnt1k + ", loadMs=" + Math.round(load1kMs) +
-        ", fullRebuilds=" + MS.RendererStats.fullRebuilds + ", patched=" + MS.RendererStats.lastPatchedNodes +
+        ", fullRebuilds=" + inc1kRebuilds + ", patched=" + inc1kPatched +
         ", avgWorkMs=" + avgWork1kMs.toFixed(2));
     } finally {
       for (const td of tempDirs) {

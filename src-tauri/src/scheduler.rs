@@ -232,7 +232,7 @@ mod sampler_imp {
             let cpu = self.sys.global_cpu_usage().clamp(0.0, 100.0);
             let total_bytes = self.sys.total_memory();
             let avail_bytes = self.sys.available_memory();
-            let used_bytes = self.sys.used_memory();
+            let used_bytes = total_bytes.saturating_sub(avail_bytes);
             let mem_pct = if total_bytes > 0 {
                 (used_bytes as f32 / total_bytes as f32 * 100.0).clamp(0.0, 100.0)
             } else {
