@@ -1,8 +1,8 @@
 /* Canvas Interactions: Shape-Adaptive Centered Inline Edit, Fast Drag, Context Menu & Keyboard */
 import {
-  el, state, hooks, Host, activeDoc, activeEntry, findNodeInDoc, findNodeAndParent,
-  isDescendant, setSelection, getTopLevelSelectedIds, recordUndo, undo, redo,
-  applySettingsToDom, setToolMode, showToast
+  el, state, hooks, Host, DEFAULT_SHORTCUTS, activeDoc, activeEntry, findNodeInDoc,
+  findNodeAndParent, invalidateDocIndex, isDescendant, setSelection, getTopLevelSelectedIds,
+  recordUndo, undo, redo, applySettingsToDom, setToolMode, showToast
 } from "./state.js";
 import { openModal, closeModal, openShortcutsModal } from "./modals-core.js";
 import { openCommandPasteModal } from "./command-paste.js";
@@ -206,6 +206,7 @@ export function setupCanvasEvents() {
       }
     };
     inp.onkeydown = (e) => {
+      if (e.isComposing || e.keyCode === 229) return;
       e.stopPropagation();
       if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); commitInlineEdit(); }
       else if (e.key === "Escape") { e.preventDefault(); cancelInlineEdit(); }
@@ -433,6 +434,7 @@ export function setupCanvasEvents() {
             delete moved.node.dx;
             delete moved.node.dy;
             delete moved.node.manualPos;
+            invalidateDocIndex(doc);
             const entry = activeEntry();
             if (entry && entry.undo.length) entry.undo[entry.undo.length - 1].label = "拖拽调整节点父级";
             showToast("已移动到「" + (dstP.node.title || "目标节点") + "」下（Ctrl+Z 可撤销）");
@@ -519,14 +521,40 @@ export function setupCanvasEvents() {
   });
 }
 
+function normalizeComboString(raw) {
+  const tokens = String(raw || "").split("+").map((p) => p.trim()).filter(Boolean);
+  let hasCtrl = false, hasAlt = false, hasShift = false, mainKey = "";
+  for (const t of tokens) {
+    const low = t.toLowerCase();
+    if (low === "ctrl" || low === "control" || low === "cmd" || low === "meta" || low === "⌘") hasCtrl = true;
+    else if (low === "alt" || low === "option" || low === "⌥") hasAlt = true;
+    else if (low === "shift" || low === "⇧") hasShift = true;
+    else if (low === "space" || t === " ") mainKey = "Space";
+    else if (low === "del" || low === "delete") mainKey = "Delete";
+    else if (low === "esc" || low === "escape") mainKey = "Escape";
+    else mainKey = t.length === 1 ? t.toUpperCase() : t;
+  }
+  const parts = [];
+  if (hasCtrl) parts.push("Ctrl");
+  if (hasAlt) parts.push("Alt");
+  if (hasShift) parts.push("Shift");
+  if (mainKey) parts.push(mainKey);
+  return parts.join("+");
+}
+
 function normalizeShortcutEvent(e) {
   const parts = [];
   if (e.ctrlKey || e.metaKey) parts.push("Ctrl");
   if (e.altKey) parts.push("Alt");
   if (e.shiftKey) parts.push("Shift");
-  const k = e.key === " " ? "Space" : (e.key.length === 1 ? e.key.toUpperCase() : e.key);
-  if (["Control", "Shift", "Alt", "Meta"].indexOf(e.key) < 0) parts.push(k);
+  const k = e.key === " " ? "Space" : (e.key && e.key.length === 1 ? e.key.toUpperCase() : e.key);
+  if (["Control", "Shift", "Alt", "Meta"].indexOf(e.key) < 0 && k) parts.push(k);
   return parts.join("+");
+}
+
+function isModalOpen() {
+  const mb = el("modal-backdrop");
+  return !!(mb && mb.classList.contains("open"));
 }
 
 function navigateDirection(dir) {
@@ -556,53 +584,82 @@ function navigateDirection(dir) {
 }
 
 export function setupKeyboardAndPaste(ioHandlers) {
+  const h = ioHandlers || {};
   window.addEventListener("keydown", (e) => {
-    const tag = document.activeElement && document.activeElement.tagName;
-    if (state.editingNodeId || tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
-      if (e.key === "Escape" && document.activeElement === el("search-input") && ioHandlers.closeSearchBar) {
-        ioHandlers.closeSearchBar();
+    if (isModalOpen()) return;
+    if (e.isComposing || e.keyCode === 229) return;
+    const act = document.activeElement;
+    const tag = act && act.tagName;
+    if (state.editingNodeId || tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (act && act.isContentEditable)) {
+      if (e.key === "Escape" && act === el("search-input") && h.closeSearchBar) {
+        h.closeSearchBar();
       }
       return;
     }
 
     const combo = normalizeShortcutEvent(e);
-    if (combo === "Ctrl+/" || combo === "Ctrl+Shift+?") {
+    const map = Object.assign({}, DEFAULT_SHORTCUTS, (state.settings && state.settings.shortcuts) || {});
+    let action = null;
+    for (const name of Object.keys(map)) {
+      const bound = normalizeComboString(map[name]);
+      if (bound && bound === combo) {
+        action = name;
+        break;
+      }
+    }
+    if (!action) {
+      if (combo === "Ctrl+Shift+?") action = "shortcutsHelp";
+      else if (combo === "Ctrl+Shift+Z") action = "redo";
+      else if (e.key === "F2") action = "editNode";
+      else if (e.key === "Backspace") action = "deleteNode";
+      else if (combo === "Shift+Tab") action = "outdentNode";
+    }
+
+    if (action) {
       e.preventDefault();
-      openShortcutsModal(state.settings.shortcuts, MS.App ? MS.App.SHORTCUT_LABELS : undefined);
+      if (action === "shortcutsHelp") openShortcutsModal(state.settings.shortcuts, MS.App ? MS.App.SHORTCUT_LABELS : undefined);
+      else if (action === "commandPaste") openCommandPasteModal();
+      else if (action === "undo") undo();
+      else if (action === "redo") redo();
+      else if (action === "save" && h.saveActiveDocument) h.saveActiveDocument();
+      else if (action === "open" && h.openDocumentDialog) h.openDocumentDialog();
+      else if (action === "newDoc" && h.createNewDocument) h.createNewDocument();
+      else if (action === "search" && h.openSearchBar) h.openSearchBar();
+      else if (action === "selectAll") selectAllNodes();
+      else if (action === "copy") copySelectedNodes(false);
+      else if (action === "cut") cutSelectedNodes();
+      else if (action === "paste") pasteInteractive();
+      else if (action === "duplicate") duplicateSelectedNodes();
+      else if (action === "toggleCollapse") toggleCollapseNode();
+      else if (action === "toggleTask") toggleTaskOnNode();
+      else if (action === "addChild") addChildNode(null, true);
+      else if (action === "addSibling") addSiblingNode(null, true);
+      else if (action === "outdentNode") outdentNode();
+      else if (action === "deleteNode") deleteNode();
+      else if (action === "editNode") beginInlineEdit(state.selectedId, false);
+      else if (action === "toolSelect") setToolMode("select");
+      else if (action === "toolPan") setToolMode("pan");
+      else if (action === "focusMode") { state.focusMode = !state.focusMode; hooks.renderAll(); }
+      else if (action === "fitView") fitToView(false);
       return;
     }
-    if (combo === "Ctrl+Shift+V") { e.preventDefault(); openCommandPasteModal(); return; }
-    if (combo === "Ctrl+Z") { e.preventDefault(); undo(); return; }
-    if (combo === "Ctrl+Y" || combo === "Ctrl+Shift+Z") { e.preventDefault(); redo(); return; }
-    if (combo === "Ctrl+S") { e.preventDefault(); if (ioHandlers.saveActiveDocument) ioHandlers.saveActiveDocument(); return; }
-    if (combo === "Ctrl+O") { e.preventDefault(); if (ioHandlers.openDocumentDialog) ioHandlers.openDocumentDialog(); return; }
-    if (combo === "Ctrl+F") { e.preventDefault(); if (ioHandlers.openSearchBar) ioHandlers.openSearchBar(); return; }
-    if (combo === "Ctrl+A") { e.preventDefault(); selectAllNodes(); return; }
-    if (combo === "Ctrl+C") { e.preventDefault(); copySelectedNodes(false); return; }
-    if (combo === "Ctrl+X") { e.preventDefault(); cutSelectedNodes(); return; }
-    if (combo === "Ctrl+D") { e.preventDefault(); duplicateSelectedNodes(); return; }
-    if (combo === "Alt+/") { e.preventDefault(); toggleCollapseNode(); return; }
-    if (combo === "Shift+Tab") { e.preventDefault(); outdentNode(); return; }
-    if (e.key === "Tab") { e.preventDefault(); addChildNode(null, true); return; }
-    if (e.key === "Enter") { e.preventDefault(); addSiblingNode(null, true); return; }
-    if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); deleteNode(); return; }
-    if (e.key === "F2") { e.preventDefault(); beginInlineEdit(state.selectedId, false); return; }
+
     if (e.key === "ArrowLeft") { e.preventDefault(); navigateDirection("left"); return; }
     if (e.key === "ArrowRight") { e.preventDefault(); navigateDirection("right"); return; }
     if (e.key === "ArrowUp") { e.preventDefault(); if (e.altKey) moveSiblingNode(null, -1); else navigateDirection("up"); return; }
     if (e.key === "ArrowDown") { e.preventDefault(); if (e.altKey) moveSiblingNode(null, 1); else navigateDirection("down"); return; }
-    if (e.key === " ") { e.preventDefault(); fitToView(false); return; }
     if (e.key === "Escape") {
-      if (el("modal-backdrop") && el("modal-backdrop").classList.contains("open")) { closeModal(); return; }
-      if (state.focusMode) { state.focusMode = false; applySettingsToDom(); return; }
+      if (state.focusMode) { state.focusMode = false; hooks.renderAll(); return; }
       hideFloatingBar();
       setToolMode("select");
     }
   });
 
   window.addEventListener("paste", (e) => {
-    const tag = document.activeElement && document.activeElement.tagName;
-    if (state.editingNodeId || tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+    if (isModalOpen()) return;
+    const act = document.activeElement;
+    const tag = act && act.tagName;
+    if (state.editingNodeId || tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (act && act.isContentEditable)) return;
     if (!e.clipboardData) return;
     const text = e.clipboardData.getData("text/plain");
     if (text) {

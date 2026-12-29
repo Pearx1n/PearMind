@@ -1,7 +1,7 @@
 /* Mindmap Tree Operations, Overlap Avoidance, Task Badges & Multi-Node Clipboard */
 import {
   el, state, hooks, activeDoc, findNodeAndParent, findNodeInDoc,
-  isDescendant, recordUndo, setSelection, getSelectedNodes,
+  invalidateDocIndex, isDescendant, recordUndo, setSelection, getSelectedNodes,
   getTopLevelSelectedIds, markNodesCreated, showToast
 } from "./state.js";
 import { openNodeIconModal } from "./modals-core.js";
@@ -103,6 +103,7 @@ export function addChildNode(parentId, startEdit) {
   target.node.children = target.node.children || [];
   const child = makeNewNodeWithDefaults(doc, target.depth + 1, target.depth === 0 ? "分支主题" : "子主题");
   target.node.children.push(child);
+  invalidateDocIndex(doc);
   markNodesCreated([child.id]);
   setSelection([child.id], child.id);
   ensureNoOverlapForNodes(doc, [child.id]);
@@ -126,6 +127,7 @@ export function addSiblingNode(nodeId, startEdit) {
   const depth = (findNodeInDoc(doc, found.parent.id) || { depth: 0 }).depth + 1;
   const sib = makeNewNodeWithDefaults(doc, depth, "同级主题");
   sibs.splice(idx >= 0 ? idx + 1 : sibs.length, 0, sib);
+  invalidateDocIndex(doc);
   markNodesCreated([sib.id]);
   setSelection([sib.id], sib.id);
   ensureNoOverlapForNodes(doc, [sib.id]);
@@ -172,6 +174,7 @@ export function deleteNode(nodeId) {
     const idSet = new Set(removable);
     doc.summaries = doc.summaries.filter((s) => !idSet.has(s.targetId) && !idSet.has(s.parentId) && !(s.summaryNode && idSet.has(s.summaryNode.id)));
   }
+  invalidateDocIndex(doc);
   setSelection([nextFocus], nextFocus);
   hooks.renderAll();
 }
@@ -191,6 +194,7 @@ export function indentNode(nodeId) {
   prevSib.collapsed = false;
   prevSib.children = prevSib.children || [];
   prevSib.children.push(moved);
+  invalidateDocIndex(doc);
   hooks.renderAll();
 }
 
@@ -208,6 +212,7 @@ export function outdentNode(nodeId) {
   const [moved] = f.parent.children.splice(idx, 1);
   const pIdx = gf.parent.children.findIndex((c) => c.id === f.parent.id);
   gf.parent.children.splice(pIdx + 1, 0, moved);
+  invalidateDocIndex(doc);
   hooks.renderAll();
 }
 
@@ -225,6 +230,7 @@ export function moveSiblingNode(nodeId, dir) {
   const tmp = arr[idx];
   arr[idx] = arr[next];
   arr[next] = tmp;
+  invalidateDocIndex(doc);
   hooks.renderAll();
 }
 
@@ -407,6 +413,7 @@ export function pasteNodes(extText, opts) {
     parent.children.push(n);
     collectIds(n, createdIds);
   });
+  invalidateDocIndex(doc);
   markNodesCreated(createdIds);
   setSelection([toAttach[0].id], toAttach[0].id);
   ensureNoOverlapForNodes(doc, createdIds);
@@ -454,6 +461,7 @@ export function duplicateSelectedNodes() {
     collectIds(dup, created);
   });
   if (created.length) {
+    invalidateDocIndex(doc);
     markNodesCreated(created);
     setSelection([created[0]], created[0]);
     ensureNoOverlapForNodes(doc, created);
@@ -475,6 +483,7 @@ export function addSummaryForNode(nodeId) {
   if (exist) {
     recordUndo("移除概括总结");
     doc.summaries = doc.summaries.filter((s) => s.id !== exist.id);
+    invalidateDocIndex(doc);
     hooks.renderAll();
     return;
   }
@@ -488,6 +497,7 @@ export function addSummaryForNode(nodeId) {
     text: "阶段总结",
     summaryNode: MS.IO.makeBasicNode("阶段总结")
   });
+  invalidateDocIndex(doc);
   hooks.renderAll();
 }
 

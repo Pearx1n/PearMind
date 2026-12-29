@@ -1,4 +1,4 @@
-/* PearMind v2.8.0 Automated Feature Verification, Cold-Start & 1000-Node Soak Benchmark Engine */
+/* PearMind v2.9.0 Automated Feature Verification, Cold-Start & 1000-Node Soak Benchmark Engine */
 const MS = (window.MS = window.MS || {});
 
   const nextRaf = () => new Promise((r) => requestAnimationFrame(r));
@@ -106,14 +106,21 @@ const MS = (window.MS = window.MS || {});
         "purify=" + purifyOk + ", triggered=" + window.__xssTriggered);
 
       // V27-2: Keyed Incremental SVG Renderer & 100-Node Drag >= 50 FPS (Optimization 1)
+      MS.App.state.isDraggingNode = false;
+      MS.App.state.scheduler.pendingDegraded = false;
+      MS.App.state.scheduler.effectiveDegraded = false;
       const built100 = buildSyntheticDoc(100, "100节点增效测试");
       MS.App.openDocInTab(built100.doc, null);
       await nextRaf();
+      MS.App.state.scheduler.pendingDegraded = false;
+      MS.App.state.scheduler.effectiveDegraded = false;
       MS.RendererStats.reset();
       const leaf1 = MS.App.findNodeInDoc(built100.doc, built100.leafIds[0]).node;
       leaf1.title = leaf1.title + "!";
       MS.App.renderAll({ skipHostState: true });
-      const incOk = MS.RendererStats.fullRebuilds === 0 && MS.RendererStats.lastPatchedNodes === 1;
+      const incRebuilds100 = MS.RendererStats.fullRebuilds;
+      const incPatched100 = MS.RendererStats.lastPatchedNodes;
+      const incOk = incRebuilds100 === 0 && incPatched100 === 1;
 
       const dragNode100 = built100.doc.root.children[0];
       let workTotalMs = 0;
@@ -132,7 +139,7 @@ const MS = (window.MS = window.MS || {});
       const capFps100 = 1000 / Math.max(0.1, avgWorkMs100);
       assert("v27_incremental_svg_and_100node_fps",
         incOk && capFps100 >= 50,
-        "fullRebuilds=" + MS.RendererStats.fullRebuilds + ", patched=" + MS.RendererStats.lastPatchedNodes +
+        "fullRebuilds=" + incRebuilds100 + ", patched=" + incPatched100 +
         ", avgWorkMs=" + avgWorkMs100.toFixed(2) + ", rafFps=" + rafFps100.toFixed(1));
 
       // V27-3: AutoSave ON by default + silent disk write (Optimization 3)
@@ -613,6 +620,51 @@ const MS = (window.MS = window.MS || {});
         "bootMs=" + bootMs + ", nodes=" + nodeCnt1k + ", loadMs=" + Math.round(load1kMs) +
         ", fullRebuilds=" + inc1kRebuilds + ", patched=" + inc1kPatched +
         ", avgWorkMs=" + avgWork1kMs.toFixed(2));
+
+      // V29-0: Modal Key Isolation, No-Arg Visio Preview, 50/50 Compare Split, Hidden Uncollapsed Carets & Outline Search
+      MS.App.openDocInTab(MS.Templates[0].build(), null);
+      await nextRaf();
+      const docV290 = MS.App.getActiveDoc();
+      const baseChildrenCnt = docV290.root.children.length;
+      document.getElementById("btn-export").click();
+      await nextRaf();
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
+      const modalTabNoLeak = docV290.root.children.length === baseChildrenCnt;
+      MS.Modals.closeModal();
+
+      MS.App.openVisioViewer();
+      await nextRaf();
+      const visioBtnPreviewOk = document.getElementById("modal-backdrop").classList.contains("open") &&
+        document.querySelectorAll("#vv-svg [data-vsdx-shape]").length >= 3;
+      MS.Modals.closeModal();
+
+      MS.App.openDocInTab(MS.Templates[0].build(), null);
+      MS.App.toggleComparePane(true);
+      await nextRaf();
+      const mainR = document.getElementById("canvas-stage").getBoundingClientRect();
+      const cmpR = document.getElementById("compare-pane").getBoundingClientRect();
+      const splitEvenOk = mainR.width > 200 && cmpR.width > 200 && Math.abs(mainR.width - cmpR.width) <= 6;
+      MS.App.toggleComparePane(false);
+
+      MS.App.updateToolbarResponsiveLayout();
+      const catBtnsOk = Array.from(document.querySelectorAll(".tb-group:not(.is-collapsed) > .tb-cat-btn"))
+        .every((b) => getComputedStyle(b).display === "none");
+
+      const prevViewMode = MS.App.state.viewMode;
+      document.getElementById("mode-outline").click();
+      await nextRaf();
+      document.getElementById("btn-search").click();
+      await nextRaf();
+      const sbR = document.getElementById("search-bar").getBoundingClientRect();
+      const outlineSearchVisible = document.getElementById("search-bar").classList.contains("open") && sbR.width > 200 && sbR.height > 30;
+      document.getElementById("btn-search-close").click();
+      if (prevViewMode === "mind") document.getElementById("mode-mind").click();
+
+      assert("v290_reliability_modal_visio_compare_and_menus",
+        modalTabNoLeak && visioBtnPreviewOk && splitEvenOk && catBtnsOk && outlineSearchVisible,
+        "modalNoLeak=" + modalTabNoLeak + ", visioPreview=" + visioBtnPreviewOk +
+        ", splitW=(" + Math.round(mainR.width) + "," + Math.round(cmpR.width) + "), catHidden=" + catBtnsOk +
+        ", outlineSearch=" + outlineSearchVisible);
     } finally {
       for (const td of tempDirs) {
         try { await MS.Host.request("selftest.tempDir", { action: "cleanup", path: td }); } catch (_) {}

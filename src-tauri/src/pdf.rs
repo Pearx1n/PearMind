@@ -136,7 +136,10 @@ pub async fn export_pdf_to_file(
         return Err(e.to_string());
     }
 
-    let wait_res = rx.await.map_err(|_| "PDF 导出通道已关闭".to_string());
+    let wait_res = tokio::time::timeout(std::time::Duration::from_secs(30), rx)
+        .await
+        .map_err(|_| "macOS PDF 导出超时（30s）".to_string())
+        .and_then(|r| r.map_err(|_| "PDF 导出通道已关闭".to_string()));
     let _ = window.eval("document.body.classList.remove('ms-pdf-capture');");
     wait_res?
 }

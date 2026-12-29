@@ -1,5 +1,6 @@
 /* Typora-Style Collapsible Local .mind File Manager Sidebar (SVG Chrome, Sticky Search, Recycle Bin & Error Handling) */
 import { el, state, Host, persistSettings, showToast, createBlankDoc } from "./state.js";
+import { normalizeFilePathKey } from "./doc-session.js";
 import { openInputModal, openConfirmModal } from "./modals-core.js";
 import { svgIcon } from "./icons-svg.js";
 
@@ -135,10 +136,14 @@ function showFileContextMenu(x, y, fileObj) {
       label: "删除文件（移至回收站 / 废纸篓）",
       danger: true,
       fn: async () => {
-        const confirmed = await openConfirmModal("移至回收站 / 废纸篓", "确定要将「" + fileObj.name + "」移至系统回收站或废纸篓吗？", {
-          confirmLabel: "确认删除",
-          danger: true
-        });
+        const confirmed = await openConfirmModal(
+          "移至回收站 / 废纸篓",
+          "确定要将「" + fileObj.name + "」移至系统回收站或废纸篓吗？" +
+            ((state.docs || []).some((d) => d && d.dirty && d.path && normalizeFilePathKey(d.path) === normalizeFilePathKey(fileObj.path))
+              ? "（注意：该文档当前在编辑器中还有未保存修改！）"
+              : ""),
+          { confirmLabel: "确认删除", danger: true }
+        );
         if (!confirmed) return;
         try {
           await Host.request("fs.deleteFile", { path: fileObj.path });
@@ -167,10 +172,6 @@ function showFileContextMenu(x, y, fileObj) {
 
 export async function switchToLocalFile(path) {
   if (!path) return;
-  if (contextActions.onGuardUnsaved) {
-    const ok = await contextActions.onGuardUnsaved();
-    if (!ok) return;
-  }
   if (contextActions.onOpenPath) await contextActions.onOpenPath(path);
   renderFileSidebar();
 }

@@ -513,10 +513,10 @@ const PX_PER_IN = 96;
           connects: connects
         });
       });
-      return { fileName: visioData.name || "diagram.vdx", pages: pages };
+      return { fileName: (visioData && (visioData.name || visioData.fileName)) || "diagram.vdx", pages: pages };
     }
 
-    const entries = (visioData && visioData.entries) || {};
+    const entries = (visioData && (visioData.entries || visioData.xmlEntries)) || {};
     const docXml = parseXmlDoc(getEntryCI(entries, "visio/document.xml"));
     if (docXml) {
       const colsEl = firstChild(docXml.documentElement, "Colors");
@@ -608,7 +608,7 @@ const PX_PER_IN = 96;
     });
 
     if (!pages.length) throw new Error("该 Visio 文件未包含可渲染页面");
-    return { fileName: (visioData && visioData.name) || "diagram.vsdx", pages: pages };
+    return { fileName: (visioData && (visioData.name || visioData.fileName)) || "diagram.vsdx", pages: pages };
   }
 
   function svgNode(tag, attrs) {
@@ -713,49 +713,63 @@ const PX_PER_IN = 96;
 
   function toMindMapDoc(parsed, pageIdx) {
     const page = (parsed && parsed.pages && parsed.pages[pageIdx || 0]) || null;
-    if (!page || !page.shapes.length) {
-      throw new Error("当前 Visio 页面没有可转换的图形节点");
-    }
-
-    const nodeByShapeId = {};
+    if (!page || !page.shapes.length) throw new Error("当前 Visio 页面没有可转换的图形节点");
+    const nodeByShapeId = {}, outAdj = {}, inDeg = {};
     page.shapes.forEach(function (s) {
       const node = MS.IO.makeBasicNode(s.text || s.name || "图形");
-      if (s.fillFg && s.fillFg !== "transparent") {
-        node.style.fill = s.isGrad ? ("linear-gradient(135deg, " + s.fillFg + ", " + s.fillBg + ")") : s.fillFg;
-      }
+      if (s.fillFg && s.fillFg !== "transparent") node.style.fill = s.isGrad ? ("linear-gradient(135deg, " + s.fillFg + ", " + s.fillBg + ")") : s.fillFg;
       if (s.textCol) node.style.textColor = s.textCol;
       if (s.lineCol && s.lineCol !== "transparent") node.style.border = s.lineCol;
-      nodeByShapeId[s.id] = { shape: s, node: node, parentId: null };
+      nodeByShapeId[s.id] = node;
+      outAdj[s.id] = [];
+      inDeg[s.id] = 0;
     });
-
-    // Build edges from Connects (BeginX -> parent, EndX -> child)
     const connEndpoints = {};
-    page.connects.forEach(function (c) {
+    (page.connects || []).forEach(function (c) {
       connEndpoints[c.fromSheet] = connEndpoints[c.fromSheet] || {};
       if (c.fromCell === "BeginX" || c.fromCell === "BeginY") connEndpoints[c.fromSheet].from = c.toSheet;
       if (c.fromCell === "EndX" || c.fromCell === "EndY") connEndpoints[c.fromSheet].to = c.toSheet;
     });
-
+    const edges = [];
     Object.keys(connEndpoints).forEach(function (cid) {
       const ep = connEndpoints[cid];
       if (ep.from && ep.to && ep.from !== ep.to && nodeByShapeId[ep.from] && nodeByShapeId[ep.to]) {
-        if (!nodeByShapeId[ep.to].parentId) nodeByShapeId[ep.to].parentId = ep.from;
+        outAdj[ep.from].push(ep.to);
+        inDeg[ep.to] = (inDeg[ep.to] || 0) + 1;
+        edges.push([ep.from, ep.to]);
       }
     });
-
-    // Choose root: connected node with no parent, or largest/first shape
     const allKeys = Object.keys(nodeByShapeId);
-    const roots = allKeys.filter(function (k) { return !nodeByShapeId[k].parentId; });
-    const rootKey = roots[0] || allKeys[0];
-    const rootNode = nodeByShapeId[rootKey].node;
-
+    const rootKey = allKeys.find(function (k) { return inDeg[k] === 0; }) || allKeys[0];
+    const visited = new Set([rootKey]);
+    const treeEdges = new Set();
+    const bfsFrom = function (startKey) {
+      const q = [startKey];
+      while (q.length) {
+        const u = q.shift();
+        (outAdj[u] || []).forEach(function (v) {
+          if (!visited.has(v)) {
+            visited.add(v);
+            treeEdges.add(u + "->" + v);
+            nodeByShapeId[u].children.push(nodeByShapeId[v]);
+            q.push(v);
+          }
+        });
+      }
+    };
+    bfsFrom(rootKey);
     allKeys.forEach(function (k) {
-      if (k === rootKey) return;
-      const item = nodeByShapeId[k];
-      const pid = (item.parentId && nodeByShapeId[item.parentId]) ? item.parentId : rootKey;
-      nodeByShapeId[pid].node.children.push(item.node);
+      if (!visited.has(k)) {
+        visited.add(k);
+        nodeByShapeId[rootKey].children.push(nodeByShapeId[k]);
+        bfsFrom(k);
+      }
     });
-
+    const associations = [];
+    edges.forEach(function (pair) {
+      const key = pair[0] + "->" + pair[1];
+      if (!treeEdges.has(key)) associations.push({ id: MS.IO.genId("assoc"), fromId: nodeByShapeId[pair[0]].id, toId: nodeByShapeId[pair[1]].id, label: "连接" });
+    });
     return {
       id: MS.IO.genId("doc"),
       title: page.name || (parsed.fileName || "Visio 导入导图").replace(/\.[^.]+$/, ""),
@@ -765,8 +779,8 @@ const PX_PER_IN = 96;
       defaultFontFamily: "",
       customBackground: "",
       showGrid: true,
-      root: rootNode,
-      associations: [],
+      root: nodeByShapeId[rootKey],
+      associations: associations,
       summaries: []
     };
   }

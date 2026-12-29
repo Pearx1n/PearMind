@@ -93,11 +93,22 @@ const MS = (window.MS = window.MS || {});
     return root;
   }
 
+  function normalizeAiConfig(aiCfg) {
+    const c = aiCfg || {};
+    return {
+      enabled: c.aiEnabled !== false && c.enabled !== false,
+      apiKey: String(c.apiKey || c.aiApiKey || "").trim(),
+      endpoint: String(c.endpoint || c.aiEndpoint || "").trim(),
+      model: String(c.model || c.aiModel || "gpt-4o-mini").trim() || "gpt-4o-mini"
+    };
+  }
+
   async function callRemoteLlm(aiCfg, systemPrompt, userContent) {
-    const endpoint = String(aiCfg.endpoint || "").replace(/\/+$/, "");
+    const cfg = normalizeAiConfig(aiCfg);
+    const endpoint = cfg.endpoint.replace(/\/+$/, "");
     const url = endpoint.endsWith("/chat/completions") ? endpoint : endpoint + "/chat/completions";
     const body = JSON.stringify({
-      model: aiCfg.model || "gpt-4o-mini",
+      model: cfg.model,
       temperature: 0.5,
       messages: [
         { role: "system", content: systemPrompt },
@@ -106,7 +117,7 @@ const MS = (window.MS = window.MS || {});
     });
     const res = await MS.Host.request("ai.request", {
       url: url,
-      apiKey: aiCfg.apiKey,
+      apiKey: cfg.apiKey,
       body: body
     });
     const parsed = JSON.parse(res.body);
@@ -134,9 +145,10 @@ const MS = (window.MS = window.MS || {});
 
 export const AI = {
   expandNode: async function (topic, mode, aiCfg) {
-    if (aiCfg && aiCfg.apiKey && aiCfg.endpoint) {
+    const cfg = normalizeAiConfig(aiCfg);
+    if (cfg.enabled && cfg.apiKey && cfg.endpoint) {
       const sys = "你是思维导图专家。请针对用户主题生成多维度分支，严格返回 JSON 数组：[{\"title\":\"...\",\"children\":[{\"title\":\"...\"}]}]，不要多余解释。";
-      const reply = await callRemoteLlm(aiCfg, sys, "主题：" + topic + "\n拆解视角：" + (mode || "comprehensive"));
+      const reply = await callRemoteLlm(cfg, sys, "主题：" + topic + "\n拆解视角：" + (mode || "comprehensive"));
       const parsed = parseJsonBlock(reply);
       if (Array.isArray(parsed) && parsed.length) return convertTreePayload(parsed);
     }
@@ -144,18 +156,20 @@ export const AI = {
   },
 
   rewriteText: async function (text, style, aiCfg) {
-    if (aiCfg && aiCfg.apiKey && aiCfg.endpoint) {
+    const cfg = normalizeAiConfig(aiCfg);
+    if (cfg.enabled && cfg.apiKey && cfg.endpoint) {
       const sys = "你是文案润色专家。将输入的思维导图节点文本按要求重写得更简洁有力，只输出重写后的单行文本。";
-      const reply = await callRemoteLlm(aiCfg, sys, "风格：" + style + "\n原文：" + text);
+      const reply = await callRemoteLlm(cfg, sys, "风格：" + style + "\n原文：" + text);
       return reply.trim().replace(/^["「]|["」]$/g, "");
     }
     return offlineRewrite(text, style);
   },
 
   textToMindMap: async function (text, aiCfg) {
-    if (aiCfg && aiCfg.apiKey && aiCfg.endpoint) {
+    const cfg = normalizeAiConfig(aiCfg);
+    if (cfg.enabled && cfg.apiKey && cfg.endpoint) {
       const sys = "将用户输入的长文或图片识别文本提炼为层级清晰的思维导图，严格返回 JSON 对象：{\"title\":\"中心主题\",\"children\":[{\"title\":\"一级分支\",\"children\":[{\"title\":\"二级要点\"}]}]}";
-      const reply = await callRemoteLlm(aiCfg, sys, text);
+      const reply = await callRemoteLlm(cfg, sys, text);
       const parsed = parseJsonBlock(reply);
       if (parsed && parsed.title) return convertTreePayload(parsed);
     }

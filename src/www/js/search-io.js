@@ -1,8 +1,11 @@
 /* Omnibox Search (No-Yank Input + Undoable Expand), Async Export, Silent Auto-Save & 50/50 Dual-Canvas Split */
 import {
-  el, state, hooks, activeEntry, activeDoc, setSelection,
+  el, state, hooks, activeEntry, activeDoc, invalidateDocIndex, setSelection,
   recordUndo, svgEl, getShapePath, showToast
 } from "./state.js";
+import {
+  saveEntry, saveEntrySilent, guardUnsavedAction, isNativeMindPath, normalizeFilePathKey
+} from "./doc-session.js";
 import { openUnsavedConfirmModal, openExportModal, escHtml } from "./modals-core.js";
 import { openVisioViewerModal } from "./modals-settings.js";
 import { renderCanvas, panToNode } from "./renderer.js";
@@ -74,14 +77,15 @@ export function runSearch(query) {
 
   const cntEl = el("search-count");
   const listEl = el("search-results-list");
-  if (cntEl) cntEl.textContent = state.searchMatches.length ? ("0 / " + state.searchMatches.length) : "0 / 0";
+  if (cntEl) cntEl.textContent = state.searchMatches.length ? (state.searchMatches.length + " 个结果") : "0 / 0";
   if (listEl) {
     listEl.innerHTML = "";
     const showList = q && (state.searchMatches.length > 0 || state.settingSearchMatches.length > 0);
     listEl.classList.toggle("open", !!showList);
     state.searchMatches.slice(0, 12).forEach((m, i) => {
       const row = document.createElement("div");
-      row.className = "search-res-item" + (i === 0 ? " active" : "");
+      row.className = "search-res-item" + (state.searchIdx === i ? " active" : "");
+      row.setAttribute("data-search-match-idx", String(i));
       row.innerHTML = '<span style="display:inline-flex;align-items:center;gap:6px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + svgIcon("node", 13) + '<span>' + escHtml(m.title) + '</span></span><span class="search-res-badge">节点定位</span>';
       row.onclick = () => jumpSearch(i);
       listEl.appendChild(row);
@@ -133,6 +137,7 @@ export function jumpSearch(idx) {
     if (collapsedAncs.length) {
       recordUndo("搜索展开折叠分支");
       collapsedAncs.forEach((a) => { a.collapsed = false; });
+      invalidateDocIndex(doc);
       expanded = true;
     }
   }
@@ -140,10 +145,27 @@ export function jumpSearch(idx) {
   setSelection([hit.id], hit.id);
   const cntEl = el("search-count");
   if (cntEl) cntEl.textContent = (state.searchIdx + 1) + " / " + len;
-  if (expanded && hooks.renderAll) hooks.renderAll();
+  const listEl = el("search-results-list");
+  if (listEl && typeof listEl.querySelectorAll === "function") {
+    listEl.querySelectorAll("[data-search-match-idx]").forEach((row) => {
+      const match = Number(row.getAttribute("data-search-match-idx")) === state.searchIdx;
+      row.classList.toggle("active", match);
+      if (match && typeof row.scrollIntoView === "function") {
+        try { row.scrollIntoView({ block: "nearest" }); } catch (_) {}
+      }
+    });
+  }
+  if (hooks.renderAll) hooks.renderAll({ skipHostState: true, skipTabs: true });
   else renderCanvas({ skipHostState: true });
   showFloatingBarForSelection();
-  panToNode(hit.id, false);
+  if (state.viewMode === "outline" && typeof document.querySelector === "function") {
+    const oRow = document.querySelector('[data-outline-row="' + hit.id + '"]');
+    if (oRow && typeof oRow.scrollIntoView === "function") {
+      try { oRow.scrollIntoView({ block: "nearest", behavior: "smooth" }); } catch (_) {}
+    }
+  } else {
+    panToNode(hit.id, false);
+  }
 }
 
 export function openVisioViewer(initialData) {
@@ -153,14 +175,11 @@ export function openVisioViewer(initialData) {
   else if (doc) {
     const layout = hooks.lastLayout || MS.LayoutEngine.computeLayout(doc, state.settings.customLayouts, state.settings.customPalettes);
     const entries = MS.Visio.buildVsdxEntries(doc, layout);
-    const xmlMap = {};
-    entries.forEach((e) => {
-      xmlMap[e.name] = typeof e.data === "string" ? e.data : new TextDecoder().decode(e.data);
-    });
-    parsed = MS.Visio.parseVisioPackage({ format: "vsdx", fileName: (doc.root.title || "导图") + ".vsdx", xmlEntries: xmlMap });
+    parsed = MS.Visio.parseVisioPackage({ format: "vsdx", name: (doc.root.title || "导图") + ".vsdx", isVisio: true, entries });
   }
   openVisioViewerModal({
     parsed: parsed || { fileName: "Visio 预览", pages: [] },
+    isExternalFile: !!initialData,
     onPickVisioFile: async () => {
       const res = await MS.Host.request("visio.open");
       return res && !res.canceled ? res : null;
@@ -168,13 +187,19 @@ export function openVisioViewer(initialData) {
     onExportCurrentVsdx: () => exportDocument("vsdx"),
     onImportToMindMap: (p, pgIdx) => {
       const imported = MS.Visio.toMindMapDoc(p, pgIdx);
-      if (imported && hooks.openDocInTab) hooks.openDocInTab(imported, null);
+      if (imported && hooks.openDocInTab) hooks.openDocInTab(imported, null, { importedFromVisio: true });
     }
   });
 }
 
 export async function openDocumentByPath(path) {
   if (!path) return false;
+  const targetKey = normalizeFilePathKey(path);
+  const existingIdx = (state.docs || []).findIndex((d) => d && d.path && normalizeFilePathKey(d.path) === targetKey);
+  if (existingIdx >= 0) {
+    if (hooks.switchDocTab) hooks.switchDocTab(existingIdx);
+    return true;
+  }
   const ok = await guardUnsavedAction(activeEntry());
   if (!ok) return false;
   try {
@@ -184,11 +209,15 @@ export async function openDocumentByPath(path) {
       openVisioViewer(res.visioData || res);
       return true;
     }
-    const doc = MS.IO.importByExtension(res.ext || ".mind", res.content, res.name);
+    const ext = res.ext || ".mind";
+    const doc = MS.IO.importByExtension(ext, res.content, res.name);
     if (doc && hooks.openDocInTab) {
-      hooks.openDocInTab(doc, res.path);
+      const nativePath = isNativeMindPath(res.path) ? res.path : null;
+      const meta = nativePath ? null : { importedFromPath: res.path, importedFormat: ext };
+      hooks.openDocInTab(doc, nativePath, meta);
       if (Array.isArray(res.recentFiles)) state.recentFiles = res.recentFiles;
       refreshFileSidebar();
+      if (!nativePath) showToast("已导入「" + (res.name || "") + "」副本（请 Ctrl+S 另存为 .mind）");
       return true;
     }
   } catch (err) {
@@ -205,66 +234,30 @@ export async function openDocumentDialog() {
       openVisioViewer(res.visioData || res);
       return;
     }
-    const doc = MS.IO.importByExtension(res.ext || ".mind", res.content, res.name);
+    const ext = res.ext || ".mind";
+    const doc = MS.IO.importByExtension(ext, res.content, res.name);
     if (doc && hooks.openDocInTab) {
-      hooks.openDocInTab(doc, res.path);
+      const nativePath = isNativeMindPath(res.path) ? res.path : null;
+      const meta = nativePath ? null : { importedFromPath: res.path, importedFormat: ext };
+      hooks.openDocInTab(doc, nativePath, meta);
       if (Array.isArray(res.recentFiles)) state.recentFiles = res.recentFiles;
       refreshFileSidebar();
+      if (!nativePath) showToast("已导入「" + (res.name || "") + "」副本（请 Ctrl+S 另存为 .mind）");
     }
   } catch (err) {
     showToast("打开文件失败：" + (err.message || err));
   }
 }
 
-export async function saveActiveSilent() {
-  const entry = activeEntry();
-  if (!entry || !entry.path || !entry.dirty || state.settings.autoSaveEnabled === false) return false;
-  try {
-    await MS.Host.request("file.saveSilent", {
-      path: entry.path,
-      content: MS.IO.toMindSpaceJson(entry.doc),
-      title: entry.doc.root.title || entry.doc.title
-    });
-    entry.dirty = false;
-    if (hooks.renderTabs) hooks.renderTabs();
-    refreshFileSidebar();
-    return true;
-  } catch (_) {
-    return false;
-  }
+export async function saveActiveSilent(targetEntry) {
+  return saveEntrySilent(targetEntry);
 }
 
-export async function saveActiveDocument(forceSaveAs) {
-  const entry = activeEntry();
-  if (!entry) return false;
-  const payload = {
-    path: forceSaveAs ? "" : (entry.path || ""),
-    suggestedName: (entry.doc.root.title || entry.doc.title || "未命名导图").replace(/[\\/:*?"<>|]/g, "_"),
-    content: MS.IO.toMindSpaceJson(entry.doc),
-    title: entry.doc.root.title || entry.doc.title
-  };
-  const cmd = forceSaveAs || !entry.path ? "file.saveAs" : "file.save";
-  const res = await MS.Host.request(cmd, payload);
-  if (res && !res.canceled && res.path) {
-    entry.path = res.path;
-    entry.dirty = false;
-    if (Array.isArray(res.recentFiles)) state.recentFiles = res.recentFiles;
-    if (hooks.renderTabs) hooks.renderTabs();
-    if (hooks.onSaveState) hooks.onSaveState();
-    refreshFileSidebar();
-    showToast("已保存至 " + res.path.split(/[\\/]/).pop());
-    return true;
-  }
-  return false;
+export async function saveActiveDocument(forceSaveAs, targetEntry) {
+  return saveEntry(targetEntry || activeEntry(), forceSaveAs);
 }
 
-export async function guardUnsavedAction(entry) {
-  if (!entry || !entry.dirty) return true;
-  const choice = await openUnsavedConfirmModal(entry.doc.root.title || entry.doc.title);
-  if (choice === "discard") return true;
-  if (choice === "save") return await saveActiveDocument(false);
-  return false;
-}
+export { saveEntry, saveEntrySilent, guardUnsavedAction };
 
 const nextFrame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 
@@ -320,15 +313,15 @@ export async function exportDocument(fmt) {
     }
     setStage("正在转换 " + String(fmt || "").toUpperCase() + " 大纲...");
     await nextFrame();
-    const contentMap = {
-      svg: MS.IO.buildStandaloneSvg(el("mindmap-svg"), layout.bounds, doc.customBackground || layout.palette.bg),
-      md: MS.IO.toMarkdown(doc),
-      opml: MS.IO.toOpml(doc),
-      mm: MS.IO.toFreeMind(doc),
-      txt: MS.IO.toPlainText(doc),
-      mind: MS.IO.toMindSpaceJson(doc)
+    const builders = {
+      svg: () => MS.IO.buildStandaloneSvg(el("mindmap-svg"), layout.bounds, doc.customBackground || layout.palette.bg),
+      md: () => MS.IO.toMarkdown(doc),
+      opml: () => MS.IO.toOpml(doc),
+      mm: () => MS.IO.toFreeMind(doc),
+      txt: () => MS.IO.toPlainText(doc),
+      mind: () => MS.IO.toMindSpaceJson(doc)
     };
-    const content = contentMap[fmt] || MS.IO.toMindSpaceJson(doc);
+    const content = (builders[fmt] || builders.mind)();
     const res = await MS.Host.request("file.export", { format: fmt, suggestedName: title, content });
     if (res && !res.canceled) showToast("已导出 ." + fmt + " 文件");
   } finally {
@@ -337,14 +330,14 @@ export async function exportDocument(fmt) {
 }
 
 // Dual-Canvas 50/50 Side-by-Side Split Editing
-const cmpView = { panX: 24, panY: 24, zoom: 0.72, docIdx: 0 };
+const cmpView = { panX: 24, panY: 24, zoom: 0.72, docIdx: 0, fittedKey: "" };
 
 function applyCompareTransform() {
   const vp = el("compare-viewport");
   if (vp) vp.setAttribute("transform", "translate(" + cmpView.panX + "," + cmpView.panY + ") scale(" + cmpView.zoom + ")");
 }
 
-export function renderComparePane() {
+export function renderComparePane(forceFit) {
   const pane = el("compare-pane");
   const ws = el("main-workspace");
   const mainStage = el("canvas-stage");
@@ -354,7 +347,10 @@ export function renderComparePane() {
   if (mainStage) mainStage.classList.toggle("split-active", !!state.compareOpen);
   const cmpBtn = el("btn-compare");
   if (cmpBtn) cmpBtn.classList.toggle("active", !!state.compareOpen);
-  if (!state.compareOpen || !state.docs.length) return;
+  if (!state.compareOpen || !state.docs.length) {
+    cmpView.fittedKey = "";
+    return;
+  }
 
   const sel = el("compare-doc-select");
   if (cmpView.docIdx >= state.docs.length || cmpView.docIdx < 0) cmpView.docIdx = 0;
@@ -393,7 +389,13 @@ export function renderComparePane() {
     frag.appendChild(g);
   });
   vp.appendChild(frag);
-  fitCompareView(layout);
+  const fitKey = cmpView.docIdx + "|" + (entry.doc.id || "");
+  if (forceFit || cmpView.fittedKey !== fitKey) {
+    cmpView.fittedKey = fitKey;
+    requestAnimationFrame(() => fitCompareView(layout));
+  } else {
+    applyCompareTransform();
+  }
 }
 
 function fitCompareView(layout) {
@@ -421,9 +423,9 @@ export function toggleComparePane(force) {
 export function setupCompareStage() {
   const st = el("compare-stage");
   const sel = el("compare-doc-select");
-  if (sel) sel.onchange = (e) => { cmpView.docIdx = Number(e.target.value) || 0; renderComparePane(); };
+  if (sel) sel.onchange = (e) => { cmpView.docIdx = Number(e.target.value) || 0; renderComparePane(true); };
   if (el("btn-compare-close")) el("btn-compare-close").onclick = () => toggleComparePane(false);
-  if (el("btn-compare-fit")) el("btn-compare-fit").onclick = () => renderComparePane();
+  if (el("btn-compare-fit")) el("btn-compare-fit").onclick = () => renderComparePane(true);
   if (el("btn-compare-activate")) {
     el("btn-compare-activate").onclick = () => {
       if (hooks.activateDocFromSplit) hooks.activateDocFromSplit(cmpView.docIdx, null);
@@ -476,4 +478,83 @@ export function updatePerfBadge() {
   } else {
     badge.textContent = modeLabel + " · " + (sc.activeWorkers || sc.logicalCores || 4) + "线程 · CPU " + Math.round(sc.cpuPercent || 0) + "%";
   }
+}
+
+export function updateToolbarResponsiveLayout() {
+  const tb = el("main-toolbar");
+  if (!tb) return;
+  const groups = Array.from(tb.querySelectorAll(".tb-group.tb-collapsible"));
+  groups.forEach((g) => g.classList.remove("is-collapsed", "menu-open"));
+  const avail = tb.clientWidth || window.innerWidth;
+  if (avail < 980 || tb.scrollWidth > avail + 4) {
+    const order = ["view", "insert", "node", "file"];
+    for (let i = 0; i < order.length; i++) {
+      const grp = groups.find((g) => g.getAttribute("data-cat") === order[i]);
+      if (grp) grp.classList.add("is-collapsed");
+      if (avail >= 800 && tb.scrollWidth <= avail + 4) break;
+    }
+  }
+}
+
+export function setupToolbarMenus(onResizeExtra) {
+  updateToolbarResponsiveLayout();
+  window.addEventListener("resize", () => {
+    updateToolbarResponsiveLayout();
+    if (onResizeExtra) onResizeExtra();
+  });
+
+  document.querySelectorAll("[data-cat-toggle]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const parent = btn.closest(".tb-collapsible");
+      if (!parent) return;
+      const wasOpen = parent.classList.contains("menu-open");
+      document.querySelectorAll(".tb-collapsible.menu-open").forEach((g) => g.classList.remove("menu-open"));
+      if (!wasOpen) {
+        parent.classList.add("menu-open");
+        const menu = parent.querySelector(".tb-group-items");
+        if (menu) {
+          const r = btn.getBoundingClientRect();
+          const mw = menu.offsetWidth || 200;
+          const mh = menu.offsetHeight || 220;
+          const left = Math.max(8, Math.min(window.innerWidth - mw - 8, Math.round(r.left)));
+          const spaceBelow = window.innerHeight - r.bottom - 14;
+          const top = spaceBelow >= Math.min(mh, 140)
+            ? Math.round(r.bottom + 6)
+            : Math.max(8, Math.round(r.top - mh - 6));
+          menu.style.left = left + "px";
+          menu.style.top = top + "px";
+          menu.style.maxHeight = Math.max(140, window.innerHeight - top - 12) + "px";
+          menu.style.overflowY = "auto";
+        }
+      }
+    });
+  });
+  document.querySelectorAll(".tb-collapsible .tb-group-items .tb-btn").forEach((itemBtn) => {
+    itemBtn.addEventListener("click", () => {
+      document.querySelectorAll(".tb-collapsible.menu-open").forEach((g) => g.classList.remove("menu-open"));
+    });
+  });
+  window.addEventListener("click", (e) => {
+    if (!e.target.closest(".tb-collapsible")) {
+      document.querySelectorAll(".tb-collapsible.menu-open").forEach((g) => g.classList.remove("menu-open"));
+    }
+  });
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      document.querySelectorAll(".tb-collapsible.menu-open").forEach((g) => g.classList.remove("menu-open"));
+    }
+  });
+  document.addEventListener("pointerdown", (e) => {
+    const btn = e.target.closest("button");
+    if (!btn || btn.disabled) return;
+    if (!btn.classList.contains("tb-btn") && btn.id !== "btn-fit-view") return;
+    btn.classList.remove("btn-clicked");
+    void btn.offsetWidth;
+    btn.classList.add("btn-clicked");
+    const rip = document.createElement("span");
+    rip.className = "ms-click-ripple";
+    btn.appendChild(rip);
+    setTimeout(() => { btn.classList.remove("btn-clicked"); if (rip.parentNode) rip.remove(); }, 420);
+  });
 }

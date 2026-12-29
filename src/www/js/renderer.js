@@ -4,6 +4,7 @@ import {
   resolveUiDark, findAncestors, findNodeAndParent, Host, extractFirstHexColor,
   resolveSvgPaint, svgEl, getShapePath
 } from "./state.js";
+import { syncHostWindowState } from "./doc-session.js";
 
 const MS = (window.MS = window.MS || {});
 
@@ -275,13 +276,7 @@ export function renderCanvas(opts) {
   el("canvas-stage").style.background = bgColor;
 
   if (!(opts && opts.skipHostState)) {
-    Host.send("window.setState", {
-      title: doc.title || doc.root.title,
-      isDirty: !!(activeEntry() && activeEntry().dirty),
-      isDark: uiDark,
-      captionColor: uiDark ? "#15261D" : "#EEF7EF",
-      textColor: uiDark ? "#ECFDF5" : "#163020"
-    });
+    syncHostWindowState(doc, uiDark);
   }
 
   const defs = el("svg-defs");
@@ -550,6 +545,9 @@ export function fitToView(immediate) {
   const b = layout.bounds;
   const tz = Math.max(0.25, Math.min(1.35, Math.min((rect.width - 48) / b.width, (rect.height - 48) / b.height)));
   animateViewportTo(rect.width / 2 - (b.minX + b.width / 2) * tz, rect.height / 2 - (b.minY + b.height / 2) * tz, tz, immediate);
+  if (immediate && state.scheduler.effectiveDegraded && layout.nodes.length > 60) {
+    renderCanvas({ skipHostState: true });
+  }
 }
 
 export function panToNode(nodeId, immediate) {
@@ -563,9 +561,9 @@ export function panToNode(nodeId, immediate) {
 export function ensureNodeInSafeViewport(nodeId, immediate) {
   const info = hooks.lastLayout && hooks.lastLayout.nodeMap[nodeId];
   if (!info) return;
+  if (state.settings.safeViewportFollow === false) return;
   const rect = el("canvas-stage").getBoundingClientRect();
   if (rect.width < 80 || rect.height < 80) return;
-  if (state.settings.safeViewportFollow === false) { panToNode(nodeId, immediate); return; }
   const sx = state.panX + info.x * state.zoom, sy = state.panY + info.y * state.zoom;
   const sw = info.w * state.zoom, sh = info.h * state.zoom;
   let dx = 0, dy = 0;

@@ -37,10 +37,10 @@ export function genId(prefix) {
 
   // --- EXPORT ---
   function toMindSpaceJson(doc) {
-    const ver = (MS.App && MS.App.state && MS.App.state.appVersion) || "2.8.1";
+    const ver = (MS.App && MS.App.state && MS.App.state.appVersion) || "2.9.0";
     return JSON.stringify({
       format: "pearmind",
-      version: ver + "-win11",
+      version: ver,
       exportedAt: new Date().toISOString(),
       document: doc
     }, null, 2);
@@ -372,6 +372,47 @@ export function genId(prefix) {
     return s;
   }
 
+  function decodeB64Utf8(b64) {
+    if (typeof atob === "function") {
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return typeof TextDecoder === "function" ? new TextDecoder("utf-8").decode(bytes) : bin;
+    }
+    if (typeof Buffer !== "undefined") return Buffer.from(b64, "base64").toString("utf8");
+    return "";
+  }
+
+  function encodeUtf8B64(str) {
+    if (typeof btoa === "function" && typeof TextEncoder === "function") {
+      const bytes = new TextEncoder().encode(str);
+      let bin = "";
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      return btoa(bin);
+    }
+    if (typeof Buffer !== "undefined") return Buffer.from(str, "utf8").toString("base64");
+    return "";
+  }
+
+  function sanitizeSvgDataUrl(rawUrl) {
+    const m = String(rawUrl || "").match(/^data:image\/svg\+xml;base64,([a-z0-9+/=\s]+)$/i);
+    if (!m) return "";
+    let svgText = "";
+    try { svgText = decodeB64Utf8(m[1].replace(/\s+/g, "")); } catch (_) { return ""; }
+    if (!svgText || svgText.length > 2 * 1024 * 1024 || !/<svg\b/i.test(svgText)) return "";
+    if (typeof window !== "undefined" && window.DOMPurify && MS.Sanitize && MS.Sanitize.sanitizeSvg) {
+      svgText = MS.Sanitize.sanitizeSvg(svgText);
+    }
+    svgText = svgText
+      .replace(/<\s*(script|foreignobject|iframe|object|embed|style)\b[^>]*>[\s\S]*?<\/\s*\1\s*>/gi, "")
+      .replace(/<\s*(script|foreignobject|iframe|object|embed|style)\b[^>]*\/?>/gi, "")
+      .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+      .replace(/\s+(?:xlink:)?href\s*=\s*(?:"\s*(?:javascript|vbscript|https?|data:text\/html)[^"]*"|'\s*(?:javascript|vbscript|https?|data:text\/html)[^']*')/gi, "");
+    if (!/<svg\b/i.test(svgText)) return "";
+    const outB64 = encodeUtf8B64(svgText);
+    return outB64 ? ("data:image/svg+xml;base64," + outB64) : "";
+  }
+
   function sanitizeDocumentTree(doc) {
     if (!doc || !MS.Sanitize) return;
     if (typeof doc.title === "string") doc.title = cleanPlainField(doc.title);
@@ -383,7 +424,9 @@ export function genId(prefix) {
       if (node.link) node.link = MS.Sanitize.sanitizeUrl(node.link);
       if (node.image && node.image.dataUrl) {
         const u = String(node.image.dataUrl);
-        if (!/^data:image\/(png|jpeg|jpg|webp|gif|bmp);base64,/i.test(u)) {
+        if (/^data:image\/svg\+xml;base64,/i.test(u)) {
+          node.image.dataUrl = sanitizeSvgDataUrl(u);
+        } else if (!/^data:image\/(png|jpeg|jpg|webp|gif|bmp);base64,/i.test(u)) {
           node.image.dataUrl = "";
         }
       }
@@ -482,9 +525,11 @@ export function genId(prefix) {
 
   function svgToRasterDataUrl(svgString, width, height, mime, bgColor) {
     return new Promise(function (resolve, reject) {
-      const scale = 2;
-      const w = Math.min(4800, Math.max(600, Math.round(width * scale)));
-      const h = Math.min(4800, Math.max(400, Math.round(height * scale)));
+      const baseW = Math.max(1, Number(width) || 800);
+      const baseH = Math.max(1, Number(height) || 600);
+      const scale = Math.min(2, 4800 / Math.max(baseW, baseH));
+      const w = Math.max(1, Math.round(baseW * scale));
+      const h = Math.max(1, Math.round(baseH * scale));
       const outMime = mime || "image/png";
       const hexM = /#[0-9a-fA-F]{3,8}/.exec(String(bgColor || ""));
       const fillBg = (bgColor && String(bgColor).indexOf("linear-gradient(") === 0) ? (hexM ? hexM[0] : "#FFFFFF") : (bgColor || "#FFFFFF");

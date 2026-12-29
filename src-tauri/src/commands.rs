@@ -23,6 +23,8 @@ pub struct AppState {
     pub ephemeral_app_dir: Option<PathBuf>,
     pub is_headless: bool,
     pub is_dirty: AtomicBool,
+    pub close_in_progress: AtomicBool,
+    pub close_acked: AtomicBool,
     pub force_close: AtomicBool,
     pub selftest_finished: Arc<AtomicBool>,
 }
@@ -154,6 +156,9 @@ pub fn scheduler_simulate_high_load(
     state: State<'_, AppState>,
     payload: Option<Value>,
 ) -> Result<Value, String> {
+    if !state.is_headless {
+        return Err("模拟高负载仅在自动化自检会话中可用".to_string());
+    }
     let p = empty_obj(payload);
     let cpu = p.get("cpuPercent").and_then(|v| v.as_f64()).map(|v| v as f32);
     state.scheduler.set_simulated_cpu(cpu);
@@ -318,11 +323,26 @@ pub fn window_set_zoom(window: WebviewWindow, payload: Option<Value>) -> Result<
 }
 
 #[tauri::command]
+pub fn window_close_ack(state: State<'_, AppState>) -> Result<Value, String> {
+    state.close_acked.store(true, Ordering::SeqCst);
+    Ok(Value::Null)
+}
+
+#[tauri::command]
+pub fn window_cancel_close(state: State<'_, AppState>) -> Result<Value, String> {
+    state.close_in_progress.store(false, Ordering::SeqCst);
+    state.close_acked.store(false, Ordering::SeqCst);
+    Ok(Value::Null)
+}
+
+#[tauri::command]
 pub fn window_confirm_close(
     window: WebviewWindow,
     state: State<'_, AppState>,
 ) -> Result<Value, String> {
     state.is_dirty.store(false, Ordering::SeqCst);
+    state.close_in_progress.store(false, Ordering::SeqCst);
+    state.close_acked.store(true, Ordering::SeqCst);
     state.force_close.store(true, Ordering::SeqCst);
     let _ = window.close();
     Ok(Value::Null)
@@ -401,13 +421,9 @@ pub async fn file_save_silent(
     if cur_path.is_empty() || !bridge::is_supported_mind_ext(&path) {
         return Err("不支持静默保存的文档路径".to_string());
     }
-    state.is_dirty.store(false, Ordering::SeqCst);
     let paths_clone = state.paths.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        if let Some(parent) = path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        fs::write(&path, content.as_bytes()).map_err(|e| e.to_string())?;
+        crate::fs_safe::atomic_write_bytes(&path, content.as_bytes())?;
         let recent = bridge::add_recent_file(&paths_clone, &path);
         let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("PearMind.mind");
         Ok(json!({
@@ -459,13 +475,9 @@ async fn save_doc_inner(
         return Ok(json!({ "canceled": true }));
     };
 
-    state.is_dirty.store(false, Ordering::SeqCst);
     let paths_clone = state.paths.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        if let Some(parent) = out_path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        fs::write(&out_path, content.as_bytes()).map_err(|e| e.to_string())?;
+        crate::fs_safe::atomic_write_bytes(&out_path, content.as_bytes())?;
         let recent = bridge::add_recent_file(&paths_clone, &out_path);
         let name = out_path.file_name().and_then(|s| s.to_str()).unwrap_or("PearMind.mind");
         Ok(json!({
@@ -565,10 +577,10 @@ pub async fn file_export(
         } else if format == "png" || format == "jpg" {
             let data_url = p_clone.get("dataUrl").and_then(|v| v.as_str()).unwrap_or("");
             let bytes = bridge::decode_data_url_bytes(data_url)?;
-            fs::write(&out_path, bytes).map_err(|e| e.to_string())?;
+            crate::fs_safe::atomic_write_bytes(&out_path, &bytes)?;
         } else {
             let content = p_clone.get("content").and_then(|v| v.as_str()).unwrap_or("");
-            fs::write(&out_path, content.as_bytes()).map_err(|e| e.to_string())?;
+            crate::fs_safe::atomic_write_bytes(&out_path, content.as_bytes())?;
         }
         Ok(json!({ "path": out_str }))
     })
@@ -670,7 +682,7 @@ pub async fn ai_request(payload: Option<Value>) -> Result<Value, String> {
 pub fn shell_open_external(payload: Option<Value>) -> Result<Value, String> {
     let p = empty_obj(payload);
     let url = p.get("url").and_then(|v| v.as_str()).unwrap_or("");
-    bridge::open_external_url(url);
+    bridge::open_external_url(url)?;
     Ok(Value::Null)
 }
 
@@ -678,12 +690,15 @@ pub fn shell_open_external(payload: Option<Value>) -> Result<Value, String> {
 pub fn shell_open_local(payload: Option<Value>) -> Result<Value, String> {
     let p = empty_obj(payload);
     let path_str = p.get("path").and_then(|v| v.as_str()).unwrap_or("");
-    bridge::open_local_path(path_str);
+    bridge::open_local_path(path_str)?;
     Ok(Value::Null)
 }
 
 #[tauri::command]
-pub fn selftest_temp_dir(payload: Option<Value>) -> Result<Value, String> {
+pub fn selftest_temp_dir(state: State<'_, AppState>, payload: Option<Value>) -> Result<Value, String> {
+    if !state.is_headless {
+        return Err("该命令仅在自动化自检会话中可用".to_string());
+    }
     let p = empty_obj(payload);
     let action = p.get("action").and_then(|v| v.as_str()).unwrap_or("create");
     if action == "cleanup" {
@@ -704,7 +719,13 @@ pub fn selftest_temp_dir(payload: Option<Value>) -> Result<Value, String> {
 }
 
 #[tauri::command]
-pub async fn selftest_export_pdf(window: WebviewWindow) -> Result<Value, String> {
+pub async fn selftest_export_pdf(
+    state: State<'_, AppState>,
+    window: WebviewWindow,
+) -> Result<Value, String> {
+    if !state.is_headless {
+        return Err("该命令仅在自动化自检会话中可用".to_string());
+    }
     let uniq = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -719,7 +740,13 @@ pub async fn selftest_export_pdf(window: WebviewWindow) -> Result<Value, String>
 }
 
 #[tauri::command]
-pub fn selftest_visio_roundtrip(payload: Option<Value>) -> Result<Value, String> {
+pub fn selftest_visio_roundtrip(
+    state: State<'_, AppState>,
+    payload: Option<Value>,
+) -> Result<Value, String> {
+    if !state.is_headless {
+        return Err("该命令仅在自动化自检会话中可用".to_string());
+    }
     let p = empty_obj(payload);
     let uniq = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -752,6 +779,9 @@ pub fn selftest_result(
     state: State<'_, AppState>,
     payload: Option<Value>,
 ) -> Result<Value, String> {
+    if !state.is_headless {
+        return Err("该命令仅在自动化自检会话中可用".to_string());
+    }
     let p = empty_obj(payload);
     let passed = p.get("passed").and_then(|v| v.as_bool()).unwrap_or(false);
     state.selftest_finished.store(true, Ordering::SeqCst);

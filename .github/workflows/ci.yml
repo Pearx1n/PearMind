@@ -8,6 +8,33 @@ on:
   workflow_dispatch:
 
 jobs:
+  frontend-contract-tests:
+    name: JS Syntax & Contract Checks (Node 22)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run JS Line-Limit, Hygiene, Syntax & Contract Suite
+        shell: bash
+        run: |
+          set -euo pipefail
+          for f in src/www/js/*.js; do
+            node --check "$f"
+            lines=$(wc -l < "$f")
+            echo "$f: $lines lines"
+            if [ "$lines" -gt 800 ]; then
+              echo "ERROR: $f exceeds 800 lines ($lines)"
+              exit 1
+            fi
+          done
+          node --expose-gc tests/contract-checks.mjs --strict
+
   windows-x64:
     name: Windows x64 (MSVC + WebView2 + NSIS)
     runs-on: windows-latest
@@ -55,6 +82,8 @@ jobs:
       - name: Build, Package & Run Full Windows Verification
         shell: pwsh
         run: |
+          cargo test --manifest-path src-tauri\Cargo.toml --lib fs_safe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           powershell -ExecutionPolicy Bypass -File .\build.ps1
 
       - name: Upload Windows Artifacts & Test Reports
@@ -110,6 +139,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          cargo test --manifest-path src-tauri/Cargo.toml --lib fs_safe
           cargo run --release -p icon-gen -- src-tauri/icons/icon.ico src/www/icon.png "" --tauri-icons src-tauri/icons
           npx --yes @tauri-apps/cli@2 build --target aarch64-apple-darwin --bundles app,dmg
 

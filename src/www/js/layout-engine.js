@@ -444,6 +444,8 @@ function H() { return MS.LayoutHelpers; }
       }
     }
 
+    if (H().beginLayoutMeasurePass) H().beginLayoutMeasurePass();
+    try {
     const baseLayout = MS.LayoutPresets.getById(doc.layoutId, customLayouts);
     const globalCfg = Object.assign({}, baseLayout, doc.layoutOverrides || {});
     const palette = MS.PalettePresets.getById(doc.paletteId, customPalettes);
@@ -727,6 +729,9 @@ function H() { return MS.LayoutHelpers; }
         height: maxY - minY + 96
       }
     };
+    } finally {
+      if (H().endLayoutMeasurePass) H().endLayoutMeasurePass();
+    }
   }
 
 export { computeLayout, computeTaskStats, measureNode, boxesOverlap };

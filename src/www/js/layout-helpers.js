@@ -37,7 +37,21 @@ const MS = (window.MS = window.MS || {});
     return lines.length ? lines : [" "];
   }
 
+  let taskStatsMemo = null;
+
+  function beginLayoutMeasurePass() {
+    taskStatsMemo = new WeakMap();
+  }
+
+  function endLayoutMeasurePass() {
+    taskStatsMemo = null;
+  }
+
   function computeTaskStats(node) {
+    if (!node || typeof node !== "object") return { total: 0, done: 0 };
+    if (taskStatsMemo && taskStatsMemo.has(node)) {
+      return taskStatsMemo.get(node);
+    }
     const task = node.task;
     let total = 0;
     let done = 0;
@@ -52,7 +66,9 @@ const MS = (window.MS = window.MS || {});
         done += sub.done;
       }
     }
-    return { total: total, done: done };
+    const res = { total: total, done: done };
+    if (taskStatsMemo) taskStatsMemo.set(node, res);
+    return res;
   }
 
   function measureNode(node, depth, cfg, docDefaultFont) {
@@ -175,7 +191,7 @@ const MS = (window.MS = window.MS || {});
            a.y + a.h + p > b.y;
   }
 
-export { computeTaskStats, measureNode, resolveEffectiveConfig, boxesOverlap };
-export const LayoutHelpers = { computeTaskStats, measureNode, resolveEffectiveConfig, boxesOverlap };
+export { computeTaskStats, measureNode, resolveEffectiveConfig, boxesOverlap, beginLayoutMeasurePass, endLayoutMeasurePass };
+export const LayoutHelpers = { computeTaskStats, measureNode, resolveEffectiveConfig, boxesOverlap, beginLayoutMeasurePass, endLayoutMeasurePass };
 
 MS.LayoutHelpers = LayoutHelpers;

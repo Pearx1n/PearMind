@@ -1,4 +1,4 @@
-/* PearMind v2.8.0 Pure ES Module Entrypoint: Tauri 2.x Cross-Platform Host, Dual-Split Editing & MS.App */
+/* PearMind v2.9.0 Pure ES Module Entrypoint: Tauri 2.x Cross-Platform Host, Dual-Split Editing & MS.App */
 import "./sanitize.js";
 import "./presets-layouts.js";
 import "./presets-palettes.js";
@@ -17,17 +17,23 @@ import "./icons-svg.js";
 import {
   isWebViewHost, el, Host, DEFAULT_SHORTCUTS, SHORTCUT_LABELS, state, hooks,
   activeEntry, activeDoc, cloneDoc, showToast, findNodeAndParent, findNodeInDoc,
-  updateUndoStatusLabel, getUndoLimit, trimUndoStacks, undoSteps, undo, redo,
+  invalidateDocIndex, updateUndoStatusLabel, getUndoLimit, trimUndoStacks, undoSteps, undo, redo,
   setSelection, setToolMode, applyUiFontVars, applySettingsToDom,
   persistSettings, createBlankDoc, recordUndo
 } from "./state.js";
+import {
+  ensureEntryMeta, getEntryDisplayName, normalizeFilePathKey,
+  syncHostWindowState, buildLocalStatePayload, handleAppCloseRequest,
+  saveActiveViewportToEntry, restoreViewportFromEntry,
+  restoreSavedStartupSession, createSidebarSessionHandlers
+} from "./doc-session.js";
 import {
   closeModal, openShortcutsModal, openStickerModal, openLatexModal,
   openDrawModal, openLinkModal, openNoteModal, openExportModal, openAiModal,
   openTemplatesModal, openRecentModal
 } from "./modals-core.js";
 import { openFirstLaunchModal, openStartupChoiceModal, openSettingsModal, openContactModal, openUndoHistoryModal } from "./modals-settings.js";
-import { clearRenderCache, renderCanvas, fitToView, panToNode } from "./renderer.js";
+import { clearRenderCache, renderCanvas, fitToView, panToNode, ensureNodeInSafeViewport } from "./renderer.js";
 import { hideFloatingBar, updateFloatingBar, showFloatingBarForSelection } from "./floating-bar.js";
 import { setFileSidebarHandlers, refreshFileSidebar, toggleFileSidebar } from "./file-sidebar.js";
 import { openCommandPasteModal } from "./command-paste.js";
@@ -44,7 +50,7 @@ import {
   openSearchBar, closeSearchBar, runSearch, jumpSearch, openVisioViewer,
   openDocumentDialog, openDocumentByPath, saveActiveDocument, saveActiveSilent,
   guardUnsavedAction, exportDocument, toggleComparePane, renderComparePane,
-  setupCompareStage, updatePerfBadge
+  setupCompareStage, updatePerfBadge, setupToolbarMenus, updateToolbarResponsiveLayout
 } from "./search-io.js";
 
 const MS = (window.MS = window.MS || {});
@@ -56,40 +62,17 @@ function makeStarterSampleDoc() {
   return createBlankDoc();
 }
 
-function saveActiveViewportToEntry() {
-  const entry = activeEntry();
-  if (!entry) return;
-  entry.view = {
-    panX: state.panX,
-    panY: state.panY,
-    zoom: state.zoom,
-    selectedId: state.selectedId,
-    selectedIds: (state.selectedIds || []).slice()
-  };
-}
-
-function restoreViewportFromEntry(entry) {
-  if (!entry || !entry.doc || !entry.doc.root) return false;
-  if (entry.view && typeof entry.view.zoom === "number") {
-    state.panX = entry.view.panX;
-    state.panY = entry.view.panY;
-    state.zoom = entry.view.zoom;
-    const ids = (entry.view.selectedIds && entry.view.selectedIds.length) ? entry.view.selectedIds : [entry.doc.root.id];
-    setSelection(ids, entry.view.selectedId || ids[0]);
-    return true;
-  }
-  setSelection([entry.doc.root.id], entry.doc.root.id);
-  return false;
-}
+const restoreEntryView = (entry) => restoreViewportFromEntry(entry, setSelection);
 
 export function renderTabs() {
   const wrap = el("doc-tabs");
   if (!wrap) return;
   wrap.innerHTML = "";
   state.docs.forEach((entry, idx) => {
+    ensureEntryMeta(entry);
     const tab = document.createElement("div");
     tab.className = "doc-tab" + (idx === state.activeDocIdx ? " active" : "");
-    tab.title = entry.path ? entry.path : "未保存的新文档 · Ctrl+S 保存到本地";
+    tab.title = entry.path ? entry.path : (entry.importedFromPath ? ("导入副本（原文件：" + entry.importedFromPath + "）") : "未保存的新文档 · Ctrl+S 保存到本地");
     if (!entry.path || entry.dirty) {
       const dot = document.createElement("span");
       dot.className = "doc-tab-dot";
@@ -97,12 +80,12 @@ export function renderTabs() {
     }
     const titleSpan = document.createElement("span");
     titleSpan.className = "doc-tab-title";
-    titleSpan.textContent = (entry.doc.root.title || entry.doc.title || "未命名导图") + (entry.dirty ? " *" : "");
+    titleSpan.textContent = getEntryDisplayName(entry) + (entry.dirty ? " *" : "");
     tab.appendChild(titleSpan);
     if (!entry.path) {
       const badge = document.createElement("span");
       badge.className = "doc-tab-unsaved";
-      badge.textContent = "未保存";
+      badge.textContent = entry.importedFormat ? "导入副本" : "未保存";
       tab.appendChild(badge);
     }
     if (state.docs.length > 1) {
@@ -114,6 +97,9 @@ export function renderTabs() {
     }
     tab.onclick = () => switchDocTab(idx);
     wrap.appendChild(tab);
+    if (idx === state.activeDocIdx && typeof tab.scrollIntoView === "function") {
+      try { tab.scrollIntoView({ block: "nearest", inline: "nearest" }); } catch (_) {}
+    }
   });
 }
 
@@ -121,12 +107,14 @@ async function closeDocTab(idx) {
   const target = state.docs[idx];
   if (!target) return;
   if (!(await guardUnsavedAction(target))) return;
+  target._closed = true;
+  if (target._autoSaveTimer) { clearTimeout(target._autoSaveTimer); target._autoSaveTimer = null; }
   state.docs.splice(idx, 1);
   if (!state.docs.length) openDocInTab(createBlankDoc(), null);
   else {
     state.activeDocIdx = Math.max(0, Math.min(state.docs.length - 1, state.activeDocIdx));
     clearRenderCache();
-    restoreViewportFromEntry(activeEntry());
+    restoreEntryView(activeEntry());
     renderAll();
   }
 }
@@ -134,9 +122,12 @@ async function closeDocTab(idx) {
 function switchDocTab(idx) {
   if (idx < 0 || idx >= state.docs.length || idx === state.activeDocIdx) return;
   saveActiveViewportToEntry();
+  hideFloatingBar();
+  if (el("search-bar") && el("search-bar").classList.contains("open")) closeSearchBar();
+  else state.searchHighlightId = null;
   state.activeDocIdx = idx;
   clearRenderCache();
-  const restored = restoreViewportFromEntry(activeEntry());
+  const restored = restoreEntryView(activeEntry());
   renderAll();
   if (!restored) fitToView(true);
 }
@@ -150,7 +141,7 @@ export function activateDocFromSplit(docIdx, clickedNodeId) {
     state.compareDocIdx = prevIdx;
     clearRenderCache();
     const entry = activeEntry();
-    const restored = restoreViewportFromEntry(entry);
+    const restored = restoreEntryView(entry);
     if (clickedNodeId && entry && findNodeInDoc(entry.doc, clickedNodeId)) {
       setSelection([clickedNodeId], clickedNodeId);
     }
@@ -173,27 +164,41 @@ export function activateDocFromSplit(docIdx, clickedNodeId) {
   }
 }
 
-export function openDocInTab(doc, filePath) {
+export function openDocInTab(doc, filePath, extraMeta) {
   if (!doc || !doc.root) return;
   saveActiveViewportToEntry();
+  hideFloatingBar();
   if (MS.IO && MS.IO.sanitizeDocumentTree) MS.IO.sanitizeDocumentTree(doc);
+  invalidateDocIndex(doc);
   if (filePath) {
-    const norm = String(filePath).toLowerCase();
-    const existIdx = state.docs.findIndex((d) => d.path && d.path.toLowerCase() === norm);
+    const key = normalizeFilePathKey(filePath);
+    const existIdx = state.docs.findIndex((d) => d.path && normalizeFilePathKey(d.path) === key);
+    if (existIdx >= 0 && !(extraMeta && extraMeta.forceReload)) {
+      state.activeDocIdx = existIdx;
+      clearRenderCache();
+      const restored = restoreEntryView(activeEntry());
+      renderAll();
+      if (!restored) fitToView(true);
+      return;
+    }
     if (existIdx >= 0) {
       state.docs[existIdx].doc = doc;
       state.docs[existIdx].dirty = false;
-      state.docs[existIdx].undo = state.docs[existIdx].undo || [];
-      state.docs[existIdx].redo = state.docs[existIdx].redo || [];
+      state.docs[existIdx].undo = [];
+      state.docs[existIdx].redo = [];
+      ensureEntryMeta(state.docs[existIdx]);
       state.activeDocIdx = existIdx;
     } else {
-      state.docs.push({ doc, path: filePath, dirty: false, undo: [], redo: [] });
+      const entry = ensureEntryMeta(Object.assign({ doc, path: filePath, dirty: false, undo: [], redo: [] }, extraMeta || {}));
+      state.docs.push(entry);
       state.activeDocIdx = state.docs.length - 1;
     }
     const dirMatch = String(filePath).match(/^(.*)[\\/][^\\/]+$/);
     if (dirMatch && dirMatch[1]) state.currentFolder = dirMatch[1];
   } else {
-    state.docs.push({ doc, path: null, dirty: false, undo: [], redo: [] });
+    const isImport = !!(extraMeta && (extraMeta.importedFormat || extraMeta.importedFromVisio));
+    const entry = ensureEntryMeta(Object.assign({ doc, path: null, dirty: isImport, undo: [], redo: [] }, extraMeta || {}));
+    state.docs.push(entry);
     state.activeDocIdx = state.docs.length - 1;
   }
   clearRenderCache();
@@ -208,12 +213,31 @@ export function renderOutlinePane() {
   if (!list || !doc || state.viewMode === "mind") return;
   const pal = MS.PalettePresets.getById(doc.paletteId, state.settings.customPalettes);
   MS.OutlineView.render(list, doc, state.selectedId, pal, {
-    selectNode: (id, pan) => { setSelection([id], id); renderAll({ skipHostState: true }); if (pan) panToNode(id, false); },
+    selectNode: (id, pan) => {
+      setSelection([id], id);
+      renderAll({ skipHostState: true, skipTabs: true });
+      if (pan) panToNode(id, false);
+      else ensureNodeInSafeViewport(id, false);
+    },
+    centerNode: (id) => {
+      setSelection([id], id);
+      renderAll({ skipHostState: true, skipTabs: true });
+      panToNode(id, false);
+    },
     toggleCollapse: (id) => toggleCollapseNode(id),
     toggleTaskDone: (id) => toggleTaskDone(id),
     renameNodeLive: (id, txt) => {
       const f = findNodeInDoc(doc, id);
-      if (f && f.node.title !== txt) { recordUndo("大纲编辑"); f.node.title = txt; renderCanvas({ skipHostState: true }); }
+      if (f && f.node.title !== txt) {
+        recordUndo("大纲编辑");
+        f.node.title = txt;
+        renderCanvas({ skipHostState: true });
+        syncHostWindowState(doc);
+        renderTabs();
+        updateUndoStatusLabel();
+        const prevEl = el("ins-live-preview-text");
+        if (id === state.selectedId && prevEl) prevEl.textContent = txt || "未命名节点";
+      }
     },
     addChild: (id, edit) => addChildNode(id, edit),
     addSibling: (id, edit) => addSiblingNode(id, edit),
@@ -254,76 +278,14 @@ export function renderAll(opts) {
 }
 
 function syncLocalStatePayload() {
-  const entry = activeEntry();
-  const payload = {
-    lastRunVersion: state.appVersion,
-    lastStartupChoice: state.lastStartupChoice || "reopen",
-    lastFilePath: (entry && entry.path) || (state.localState && state.localState.lastFilePath) || "",
-    fileName: (entry && entry.doc && entry.doc.root && entry.doc.root.title) || "未命名导图",
-    panX: Math.round(state.panX * 100) / 100,
-    panY: Math.round(state.panY * 100) / 100,
-    zoom: Math.round(state.zoom * 1000) / 1000,
-    selectedId: state.selectedId || "",
-    lastSnapshot: (!entry || entry.path) ? null : entry.doc
-  };
-  state.localState = payload;
+  const payload = buildLocalStatePayload(saveActiveViewportToEntry);
   Host.send("state.save", { state: payload });
 }
 
-export function updateToolbarResponsiveLayout() {
-  const tb = el("main-toolbar");
-  if (!tb) return;
-  const groups = Array.from(tb.querySelectorAll(".tb-group.tb-collapsible"));
-  groups.forEach((g) => g.classList.remove("is-collapsed", "menu-open"));
-  const avail = tb.clientWidth || window.innerWidth;
-  if (avail < 980 || tb.scrollWidth > avail + 4) {
-    const order = ["view", "insert", "node", "file"];
-    for (let i = 0; i < order.length; i++) {
-      const grp = groups.find((g) => g.getAttribute("data-cat") === order[i]);
-      if (grp) grp.classList.add("is-collapsed");
-      if (avail >= 800 && tb.scrollWidth <= avail + 4) break;
-    }
-  }
-}
+export { updateToolbarResponsiveLayout };
 
 function setupToolbarAndButtons() {
-  updateToolbarResponsiveLayout();
-  window.addEventListener("resize", () => {
-    updateToolbarResponsiveLayout();
-    updateFloatingBar();
-  });
-
-  document.querySelectorAll("[data-cat-toggle]").forEach((btn) => {
-    btn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      const parent = btn.closest(".tb-collapsible");
-      if (!parent) return;
-      const wasOpen = parent.classList.contains("menu-open");
-      document.querySelectorAll(".tb-collapsible.menu-open").forEach((g) => g.classList.remove("menu-open"));
-      if (!wasOpen) parent.classList.add("menu-open");
-    });
-  });
-  window.addEventListener("click", (e) => {
-    if (!e.target.closest(".tb-collapsible")) {
-      document.querySelectorAll(".tb-collapsible.menu-open").forEach((g) => g.classList.remove("menu-open"));
-    }
-  });
-
-  document.addEventListener("pointerdown", (e) => {
-    const btn = e.target.closest("button");
-    if (!btn || btn.disabled) return;
-    if (!btn.classList.contains("tb-btn") && btn.id !== "btn-fit-view") return;
-    btn.classList.remove("btn-clicked");
-    void btn.offsetWidth;
-    btn.classList.add("btn-clicked");
-    const rip = document.createElement("span");
-    rip.className = "ms-click-ripple";
-    btn.appendChild(rip);
-    setTimeout(() => {
-      btn.classList.remove("btn-clicked");
-      if (rip.parentNode) rip.remove();
-    }, 420);
-  });
+  setupToolbarMenus(updateFloatingBar);
 
   const bind = (id, fn) => { const b = el(id); if (b) b.onclick = fn; };
   bind("brand-btn", () => openContactDialog());
@@ -410,6 +372,7 @@ function setupToolbarAndButtons() {
         recordUndo("AI 扩展节点");
         target.node.collapsed = false;
         target.node.children = (target.node.children || []).concat(children);
+        invalidateDocIndex(doc);
         renderAll();
       },
       openGeneratedMap: (rootNode) => {
@@ -567,13 +530,11 @@ function setupHostEvents() {
     state.systemDark = !!payload.systemDark;
     if ((state.settings.uiThemeMode || "system") === "system") renderAll({ skipInspector: true });
   });
-  Host.on("host:requestClose", async () => {
-    commitInlineEdit();
-    const ok = await guardUnsavedAction(activeEntry());
-    if (ok) {
-      syncLocalStatePayload();
-      Host.send("window.confirmClose");
-    }
+  Host.on("host:requestClose", () => {
+    handleAppCloseRequest({
+      commitEdit: commitInlineEdit,
+      syncStateAsync: () => Host.request("state.save", { state: buildLocalStatePayload(saveActiveViewportToEntry) })
+    });
   });
   Host.on("host:openFile", (payload) => {
     if (payload && payload.path) openDocumentByPath(payload.path);
@@ -585,6 +546,8 @@ async function boot() {
   hooks.updateFloatingBar = updateFloatingBar;
   hooks.beginInlineEdit = beginInlineEdit;
   hooks.renderTabs = renderTabs;
+  hooks.switchDocTab = switchDocTab;
+  hooks.refreshFileSidebar = refreshFileSidebar;
   hooks.openDocInTab = openDocInTab;
   hooks.openSettingsModalTo = openSettingsModalTo;
   hooks.updatePerfBadge = updatePerfBadge;
@@ -595,29 +558,40 @@ async function boot() {
     syncLocalStatePayload();
   };
 
-  setFileSidebarHandlers({
-    onOpenPath: (p) => openDocumentByPath(p),
-    onGuardUnsaved: () => guardUnsavedAction(activeEntry()),
-    onActivePathRenamed: (oldP, newP) => {
-      state.docs.forEach((d) => { if (d.path && d.path.toLowerCase() === oldP.toLowerCase()) d.path = newP; });
-      renderTabs();
-    },
-    onClosePath: (p) => {
-      const idx = state.docs.findIndex((d) => d.path && d.path.toLowerCase() === p.toLowerCase());
-      if (idx >= 0) { state.docs.splice(idx, 1); if (!state.docs.length) openDocInTab(createBlankDoc(), null); renderAll(); }
-    }
-  });
+  setFileSidebarHandlers(createSidebarSessionHandlers({
+    openDocumentByPath,
+    createBlankDoc,
+    openDocInTab,
+    renderTabs,
+    renderAll
+  }));
 
   setupCanvasEvents();
   setupCompareStage();
   setupToolbarAndButtons();
-  setupKeyboardAndPaste({ openSearchBar, closeSearchBar, saveActiveDocument, openDocumentDialog });
+  setupKeyboardAndPaste({
+    openSearchBar,
+    closeSearchBar,
+    saveActiveDocument,
+    openDocumentDialog,
+    createNewDocument: async () => {
+      if (!(await guardUnsavedAction(activeEntry()))) return;
+      openDocInTab(createBlankDoc(), null);
+    }
+  });
   setupHostEvents();
 
-  let ready = { appVersion: "2.8.1", settings: {}, recentFiles: [], hasStateFile: false, localState: {}, systemDark: false };
+  if (typeof document.querySelector === "function") {
+    const lTab = document.querySelector('[data-insp="layout"]');
+    const pTab = document.querySelector('[data-insp="palette"]');
+    if (lTab && MS.LayoutPresets && MS.LayoutPresets.list) lTab.textContent = "布局 (" + MS.LayoutPresets.list.length + ")";
+    if (pTab && MS.PalettePresets && MS.PalettePresets.list) pTab.textContent = "配色 (" + MS.PalettePresets.list.length + ")";
+  }
+
+  let ready = { appVersion: "2.9.0", settings: {}, recentFiles: [], hasStateFile: false, localState: {}, systemDark: false };
   try { ready = await Host.request("app.ready"); } catch (_) {}
 
-  state.appVersion = ready.appVersion || "2.8.1";
+  state.appVersion = ready.appVersion || "2.9.0";
   state.settings = Object.assign({}, state.settings, ready.settings || {});
   if (!ready.settings || !ready.settings.autoSaveV27Migrated) {
     state.settings.autoSaveEnabled = true;
@@ -663,21 +637,7 @@ async function boot() {
       openStartupChoiceModal(ls, ls.lastStartupChoice || "reopen", async (choice) => {
         state.lastStartupChoice = choice;
         if (choice === "reopen") {
-          let reopened = false;
-          if (ls.lastFilePath) {
-            reopened = await openDocumentByPath(ls.lastFilePath);
-            if (!reopened) showToast("上次打开的文件已移动或删除，已为您开启空白导图");
-          } else if (ls.lastSnapshot && ls.lastSnapshot.root) {
-            openDocInTab(cloneDoc(ls.lastSnapshot), null);
-            reopened = true;
-          }
-          if (reopened) {
-            if (typeof ls.panX === "number" && typeof ls.panY === "number" && typeof ls.zoom === "number") {
-              state.panX = ls.panX; state.panY = ls.panY; state.zoom = ls.zoom;
-            }
-            if (ls.selectedId) setSelection([ls.selectedId], ls.selectedId);
-            renderAll();
-          }
+          await restoreSavedStartupSession(ls, { cloneDoc, openDocInTab, openDocumentByPath, setSelection, renderAll });
         }
         syncLocalStatePayload();
       });

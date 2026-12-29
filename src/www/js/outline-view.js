@@ -20,7 +20,9 @@ const MS = (window.MS = window.MS || {});
     flattenOutline(doc.root, 0, null, palette.rootFill, palette, rows);
     const selList = Array.isArray(selectedIds) && selectedIds.length ? selectedIds : [selectedId];
 
-    const focusedId = document.activeElement && document.activeElement.getAttribute("data-outline-node");
+    const focusedId = document.activeElement && typeof document.activeElement.getAttribute === "function"
+      ? document.activeElement.getAttribute("data-outline-node")
+      : null;
     container.innerHTML = "";
 
     rows.forEach(function (item) {
@@ -28,6 +30,7 @@ const MS = (window.MS = window.MS || {});
       const isRowSel = n.id === selectedId || selList.indexOf(n.id) >= 0;
       const row = document.createElement("div");
       row.className = "outline-row" + (isRowSel ? " selected" : "") + (item.depth === 0 ? " root-row" : "");
+      row.setAttribute("data-outline-row", n.id);
       row.style.paddingLeft = (8 + item.depth * 18) + "px";
 
       const toggle = document.createElement("button");
@@ -78,6 +81,7 @@ const MS = (window.MS = window.MS || {});
         actions.renameNodeLive(n.id, input.value);
       };
       input.onkeydown = function (e) {
+        if (e.isComposing || e.keyCode === 229) return;
         if (e.key === "Enter" && !e.shiftKey) {
           e.preventDefault();
           if (item.depth === 0) actions.addChild(n.id, true);
@@ -113,7 +117,11 @@ const MS = (window.MS = window.MS || {});
       }
 
       row.onclick = function () {
-        actions.selectNode(n.id, true);
+        actions.selectNode(n.id, false);
+      };
+      row.ondblclick = function () {
+        if (actions.centerNode) actions.centerNode(n.id);
+        else actions.selectNode(n.id, true);
       };
 
       container.appendChild(row);

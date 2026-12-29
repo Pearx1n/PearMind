@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 fn read_ver_str(root: &Path) -> String {
     fs::read_to_string(root.join("VERSION"))
         .map(|s| s.trim().to_string())
-        .unwrap_or_else(|_| "2.8.0".to_string())
+        .unwrap_or_else(|_| "2.9.0".to_string())
 }
 
 fn main() {

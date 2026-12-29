@@ -12,7 +12,8 @@ mod imp {
         JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
     use windows::Win32::System::Threading::{
-        GetCurrentProcess, OpenProcess, TerminateProcess, WaitForSingleObject, PROCESS_TERMINATE,
+        GetCurrentProcess, OpenProcess, TerminateProcess, WaitForSingleObject,
+        PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
     };
 
     /// Keeps the root Win32 Job Object alive for the lifetime of `PearMind.exe`.
@@ -109,7 +110,7 @@ mod imp {
         for (pid, exe) in collect_descendant_pids(root_pid) {
             if exe.eq_ignore_ascii_case("msedgewebview2.exe") {
                 unsafe {
-                    if let Ok(proc_h) = OpenProcess(PROCESS_TERMINATE, false, pid) {
+                    if let Ok(proc_h) = OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, false, pid) {
                         let _ = TerminateProcess(proc_h, 0);
                         let _ = WaitForSingleObject(proc_h, 500);
                         let _ = CloseHandle(proc_h);

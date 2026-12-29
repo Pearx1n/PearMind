@@ -6,6 +6,23 @@ const MS = (window.MS = window.MS || {});
 
 let modalKeyHandler = null;
 let modalCloseHandler = null;
+let previousFocusEl = null;
+
+function setBackgroundInert(inert) {
+  if (typeof document.querySelector !== "function") return;
+  const shell = document.querySelector(".app-shell");
+  if (!shell) return;
+  try { shell.inert = !!inert; } catch (_) {}
+  if (inert) shell.setAttribute("aria-hidden", "true");
+  else shell.removeAttribute("aria-hidden");
+}
+
+function getModalFocusable(dlg) {
+  if (!dlg || typeof dlg.querySelectorAll !== "function") return [];
+  return Array.from(dlg.querySelectorAll(
+    'button:not([disabled]), [href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+  )).filter((node) => node && (node.offsetParent !== null || node.getClientRects?.().length > 0 || node === document.activeElement));
+}
 
 export function escHtml(s) {
   return String(s == null ? "" : s)
@@ -24,7 +41,9 @@ function cleanModalHtml(html) {
 }
 
 export function closeModal() {
-  el("modal-backdrop").classList.remove("open");
+  const mb = el("modal-backdrop");
+  if (mb) mb.classList.remove("open");
+  setBackgroundInert(false);
   const dlg = el("modal-dialog");
   if (dlg) dlg.classList.remove("wide");
   const body = el("modal-body");
@@ -36,9 +55,18 @@ export function closeModal() {
   const onClose = modalCloseHandler;
   modalCloseHandler = null;
   if (onClose) onClose();
+  const prev = previousFocusEl;
+  previousFocusEl = null;
+  if (prev && typeof prev.focus === "function" && (!document.contains || document.contains(prev))) {
+    try { prev.focus(); } catch (_) {}
+  }
 }
 
 export function openModal(title, bodyHtml, buttons, opts) {
+  const mb = el("modal-backdrop");
+  if (mb && !mb.classList.contains("open")) {
+    previousFocusEl = document.activeElement || null;
+  }
   if (modalKeyHandler) {
     window.removeEventListener("keydown", modalKeyHandler, true);
     modalKeyHandler = null;
@@ -65,27 +93,47 @@ export function openModal(title, bodyHtml, buttons, opts) {
     footer.appendChild(b);
   });
 
-  if (opts && (typeof opts.onEnter === "function" || typeof opts.onEscape === "function")) {
-    modalKeyHandler = (e) => {
-      if (!el("modal-backdrop").classList.contains("open")) return;
-      if (e.key === "Enter" && typeof opts.onEnter === "function") {
-        const tag = document.activeElement && document.activeElement.tagName;
-        if (tag !== "TEXTAREA") {
-          e.preventDefault();
-          e.stopPropagation();
-          opts.onEnter(body, closeModal);
-        }
-      } else if (e.key === "Escape") {
+  modalKeyHandler = (e) => {
+    const backdrop = el("modal-backdrop");
+    if (!backdrop || !backdrop.classList.contains("open")) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      if (opts && typeof opts.onEscape === "function") opts.onEscape(body, closeModal);
+      else closeModal();
+      return;
+    }
+    if (e.key === "Tab") {
+      e.preventDefault();
+      e.stopPropagation();
+      const focusable = getModalFocusable(dlg || backdrop);
+      if (focusable.length) {
+        const idx = focusable.indexOf(document.activeElement);
+        const nextIdx = e.shiftKey
+          ? (idx <= 0 ? focusable.length - 1 : idx - 1)
+          : (idx < 0 || idx >= focusable.length - 1 ? 0 : idx + 1);
+        try { focusable[nextIdx].focus(); } catch (_) {}
+      }
+      return;
+    }
+    if (e.key === "Enter" && opts && typeof opts.onEnter === "function") {
+      const tag = document.activeElement && document.activeElement.tagName;
+      if (tag !== "TEXTAREA" && tag !== "BUTTON") {
         e.preventDefault();
         e.stopPropagation();
-        if (typeof opts.onEscape === "function") opts.onEscape(body, closeModal);
-        else closeModal();
+        opts.onEnter(body, closeModal);
       }
-    };
-    window.addEventListener("keydown", modalKeyHandler, true);
-  }
+    }
+  };
+  window.addEventListener("keydown", modalKeyHandler, true);
 
-  el("modal-backdrop").classList.add("open");
+  setBackgroundInert(true);
+  if (mb) mb.classList.add("open");
+  const focusable = getModalFocusable(dlg || body);
+  const preferTarget = focusable.find((n) => n.id !== "modal-close") || focusable[0];
+  if (preferTarget && typeof preferTarget.focus === "function") {
+    try { preferTarget.focus(); } catch (_) {}
+  }
   return body;
 }
 
@@ -115,7 +163,8 @@ export function openInputModal(title, label, defaultValue, opts) {
       ],
       {
         onEnter: () => submit(),
-        onEscape: () => finish(null)
+        onEscape: () => finish(null),
+        onClose: () => { if (!settled) { settled = true; resolve(null); } }
       }
     );
     const inp = body.querySelector("#pm-inapp-input");
@@ -162,7 +211,8 @@ export function openConfirmModal(title, message, opts) {
       ],
       {
         onEnter: () => finish(true),
-        onEscape: () => finish(false)
+        onEscape: () => finish(false),
+        onClose: () => { if (!settled) { settled = true; resolve(false); } }
       }
     );
   });
@@ -181,7 +231,10 @@ export function openUnsavedConfirmModal(docTitle) {
       "未保存的更改",
       '<div style="font-size:13.5px;line-height:1.6;color:var(--ms-text);">导图「' + escHtml(docTitle || "未命名导图") + '」有尚未保存的修改，离开前是否保存？</div>',
       [],
-      { onEscape: () => finish("cancel") }
+      {
+        onEscape: () => finish("cancel"),
+        onClose: () => { if (!resolved) { resolved = true; resolve("cancel"); } }
+      }
     );
     const footer = el("modal-footer");
     footer.innerHTML = "";
@@ -412,7 +465,8 @@ export function openExportModal(doc, onExport) {
   const body = openModal("导出思维导图 — " + (doc.title || doc.root.title), '<div class="template-grid" id="exp-grid"></div>', [{ label: "关闭" }]);
   const grid = body.querySelector("#exp-grid");
   formats.forEach((f) => {
-    const card = document.createElement("div");
+    const card = document.createElement("button");
+    card.type = "button";
     card.className = "template-card";
     const h = document.createElement("h4"); h.textContent = f.title;
     const p = document.createElement("p"); p.textContent = f.desc;
@@ -430,11 +484,18 @@ export function openAiModal(doc, selectedNode, settings, handlers) {
     ]);
     return;
   }
-  const hasRemote = !!(settings.aiApiKey && settings.aiEndpoint);
+  const endpointVal = String(settings.aiEndpoint || settings.endpoint || "").trim();
+  const keyVal = String(settings.aiApiKey || settings.apiKey || "").trim();
+  const modelVal = String(settings.aiModel || settings.model || "gpt-4o-mini").trim();
+  const hasRemote = !!(keyVal && endpointVal);
+  let endpointHost = endpointVal;
+  try { endpointHost = new URL(endpointVal).host || endpointVal; } catch (_) {}
   const badge = hasRemote
-    ? '<span style="color:var(--ms-accent);font-size:12px;">● 已连接自定义大模型接口 (' + escHtml(settings.aiModel || "default") + ")</span>"
-    : '<span style="color:var(--ms-accent);font-size:12px;">● 当前使用内置离线智能引擎</span>';
+    ? '<span style="color:var(--ms-accent);font-size:12px;">● 已配置自定义接口（' + escHtml(modelVal) + " · 外发目标：" + escHtml(endpointHost) + "，首次调用将发送选中节点文本）</span>"
+    : '<span style="color:var(--ms-accent);font-size:12px;">● 当前使用内置离线智能引擎（数据保留在本地）</span>';
   const nodeTitle = selectedNode ? selectedNode.title : doc.root.title;
+  const targetDocRef = doc;
+  const targetNodeId = selectedNode ? selectedNode.id : doc.root.id;
   const body = openModal("AI 智能助手",
     '<div style="margin-bottom:10px;">' + badge + "</div>" +
     '<div class="preset-filter"><button type="button" class="chip-btn active" data-aitab="expand">分支扩展</button><button type="button" class="chip-btn" data-aitab="text2map">长文转导图</button><button type="button" class="chip-btn" data-aitab="rewrite">文案润色</button></div>' +
@@ -454,19 +515,33 @@ export function openAiModal(doc, selectedNode, settings, handlers) {
   });
   const status = body.querySelector("#ai-status");
   body.querySelector("#ai-run-expand").onclick = async () => {
-    status.textContent = "正在生成...";
-    try { handlers.appendChildren(selectedNode ? selectedNode.id : doc.root.id, await MS.AI.expandNode(nodeTitle, body.querySelector("#ai-expand-mode").value, settings)); closeModal(); }
-    catch (err) { status.textContent = "失败：" + err.message; }
+    status.textContent = hasRemote ? ("正在请求 " + endpointHost + " ...") : "正在离线生成...";
+    try {
+      const children = await MS.AI.expandNode(nodeTitle, body.querySelector("#ai-expand-mode").value, settings);
+      if (MS.App && MS.App.findNodeInDoc && !MS.App.findNodeInDoc(targetDocRef, targetNodeId)) {
+        throw new Error("原目标节点已不存在");
+      }
+      handlers.appendChildren(targetNodeId, children);
+      closeModal();
+    } catch (err) { status.textContent = "请求失败：" + err.message; }
   };
   body.querySelector("#ai-run-text2map").onclick = async () => {
     const txt = body.querySelector("#ai-long-text").value.trim();
     if (!txt) { status.textContent = "请先粘贴文本"; return; }
+    status.textContent = hasRemote ? ("正在请求 " + endpointHost + " ...") : "正在离线生成导图...";
     try { handlers.openGeneratedMap(await MS.AI.textToMindMap(txt, settings)); closeModal(); }
-    catch (err) { status.textContent = "失败：" + err.message; }
+    catch (err) { status.textContent = "请求失败：" + err.message; }
   };
   body.querySelector("#ai-run-rewrite").onclick = async () => {
-    try { handlers.renameNode(selectedNode ? selectedNode.id : doc.root.id, await MS.AI.rewriteText(body.querySelector("#ai-rw-src").value.trim(), body.querySelector("#ai-rw-style").value, settings)); closeModal(); }
-    catch (err) { status.textContent = "失败：" + err.message; }
+    status.textContent = hasRemote ? ("正在请求 " + endpointHost + " ...") : "正在离线润色...";
+    try {
+      const nextText = await MS.AI.rewriteText(body.querySelector("#ai-rw-src").value.trim(), body.querySelector("#ai-rw-style").value, settings);
+      if (MS.App && MS.App.findNodeInDoc && !MS.App.findNodeInDoc(targetDocRef, targetNodeId)) {
+        throw new Error("原目标节点已不存在");
+      }
+      handlers.renameNode(targetNodeId, nextText);
+      closeModal();
+    } catch (err) { status.textContent = "请求失败：" + err.message; }
   };
 }
 
@@ -474,7 +549,8 @@ export function openTemplatesModal(onSelect) {
   const body = openModal("精选思维导图模板库", '<div class="template-grid" id="tpl-grid"></div>', [{ label: "取消" }]);
   const grid = body.querySelector("#tpl-grid");
   MS.Templates.forEach((tpl) => {
-    const card = document.createElement("div");
+    const card = document.createElement("button");
+    card.type = "button";
     card.className = "template-card";
     const h = document.createElement("h4"); h.textContent = tpl.name;
     const p = document.createElement("p"); p.textContent = tpl.desc;

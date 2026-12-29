@@ -326,6 +326,7 @@ export function renderNodeStyleTab(body, doc) {
     txtSw.appendChild(b);
   });
   txtSec.querySelector("#ins-text-picker").oninput = (e) => patchSelectedStyle({ textColor: e.target.value });
+  txtSec.querySelector("#ins-text-picker").onchange = (e) => patchSelectedStyle({ textColor: e.target.value }, "自定义文字颜色");
   txtSec.querySelector("#ins-text-clear").onclick = () => patchSelectedStyle({ textColor: "" }, "重置文字颜色");
 
   // Border Color & Width
@@ -358,9 +359,11 @@ export function renderNodeStyleTab(body, doc) {
     bdSw.appendChild(b);
   });
   bdSec.querySelector("#ins-border-picker").oninput = (e) => patchSelectedStyle({ border: e.target.value });
+  bdSec.querySelector("#ins-border-picker").onchange = (e) => patchSelectedStyle({ border: e.target.value }, "自定义边框颜色");
   bdSec.querySelector("#ins-border-none").onclick = () => patchSelectedStyle({ border: "transparent" }, "设为无边框");
   bdSec.querySelector("#ins-border-clear").onclick = () => patchSelectedStyle({ border: "", borderWidth: "" }, "重置边框");
   bdSec.querySelector("#ins-border-w").oninput = (e) => patchSelectedStyle({ borderWidth: Number(e.target.value) });
+  bdSec.querySelector("#ins-border-w").onchange = (e) => patchSelectedStyle({ borderWidth: Number(e.target.value) }, "调整边框线宽");
 
   // Lead Icon + Edge Line + Branch Layout Override
   const lineLabels = (MS.LayoutPresets && MS.LayoutPresets.LINE_LABELS) || { bezier: "曲线", straight: "直线", "elbow-round": "折线", none: "无连线" };

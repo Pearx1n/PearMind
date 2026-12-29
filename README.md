@@ -4,7 +4,7 @@
   <p><strong>快使用梨想，把你的想法都展示出来吧！</strong></p>
   <p>使用 <strong>Rust + Tauri 2.x（WebView2 / WKWebView）</strong> 打造的清新轻量跨平台桌面思维导图、大纲与 Visio 兼容创作套件</p>
   <p>
-    <img src="https://img.shields.io/badge/Version-v2.8.1-16A34A?style=flat-square" alt="Version v2.8.1" />
+    <img src="https://img.shields.io/badge/Version-v2.9.0-16A34A?style=flat-square" alt="Version v2.9.0" />
     <img src="https://img.shields.io/badge/Core-Rust%20%2B%20Tauri%202.x-orange?style=flat-square" alt="Rust + Tauri 2.x" />
     <img src="https://img.shields.io/badge/Platform-Windows%2011%20%7C%20macOS%20arm64%2Fx64-0078D4?style=flat-square" alt="Windows 11 and macOS arm64/x64" />
     <img src="https://img.shields.io/badge/Size-2.80%20MiB%20NSIS%20%7C%203.97%20MiB%20DMG-10B981?style=flat-square" alt="2.80 MiB NSIS / 3.97 MiB DMG" />
@@ -35,7 +35,8 @@
 | --- | --- | --- |
 | **v2.7** | 已发布 | 8 项新需求 + 7 项优化：安装界面更简洁、启动时可选“接着上次的页面还是新建”、粘贴大纲命令直接成图、选中节点浮出快捷控制栏、Typora 式文件管理、按设备负载调度的硬件机制、1000 节点稳定性测试，以及渲染增量更新、自动保存默认开启等 |
 | **v2.8** | 桌面端已发布 | **跨平台（Tauri 2.x）**：`v2.8.0` 已切换至 **Tauri 2.x** 框架，一套 Rust + ES Modules 代码同步产出 **Windows x64**（NSIS 安装包 + 单文件便携版）与 **macOS（Apple Silicon `arm64` + Intel `x86_64` `.dmg`）**，通过双端 **70 项**自动化自检与 `< 1.5s` 冷启动验收；iPhone / 安卓移动端规划延续 |
-| **v2.9** | 展望 | 手机端全功能编辑、云同步、多人协作分享 |
+| **v2.9** | 桌面端已发布 | **多文档可靠性与安全体验全面升级（`v2.9.0`）**：引入 `doc-session.js` 独立文档保存队列与退出多标签确认流；模态框键盘 `inert` 隔离与自定义快捷键热切换；修复 Visio 查看器、AI 配置映射与 SVG 插图往返；建立 `fs_safe.rs` 原子落盘与严格 CSP 边界；节点查找升级为 `WeakMap` O(1) 索引并优化双图 50/50 对照与菜单布局 |
+| **v3.0** | 展望 | 手机端全功能编辑、云同步、多人协作分享 |
 
 ---
 
@@ -112,20 +113,22 @@ shasum -a 256 PearMind-macOS-v2.8.1-arm64.dmg PearMind-macOS-v2.8.1-x64.dmg
 │   ├── src/
 │   │   ├── main.rs            # Windows Job Object 绑定与 CLI 启动参数解析
 │   │   ├── lib.rs             # Tauri Builder、窗口管理、DWM 标题栏、事件与退出清理
-│   │   ├── commands.rs        # 36 个 Tauri IPC Command（文档、目录、Visio、导出、设置与自检）
+│   │   ├── commands.rs        # 39 个 Tauri IPC Command（文档、目录、Visio、导出、设置与自检）
 │   │   ├── bridge.rs          # Windows / macOS 文件、废纸篓、字体枚举与系统深色桥接
+│   │   ├── fs_safe.rs         # 原子落盘替换、单文件名安全校验与 AI HTTPS/环回边界
 │   │   ├── pdf.rs             # Windows WebView2 PrintToPdf / macOS WKWebView createPDF
 │   │   ├── scheduler.rs       # 硬件负载自适应调度（Win32 / sysinfo 采样与拖拽锁）
 │   │   └── job.rs             # Windows Job Object 子进程树托管与兜底清理
 │   ├── capabilities/          # Tauri 2.x 最小权限声明 (default.json)
 │   ├── icons/                 # .ico / .icns / 多分辨率 PNG 图标资产
-│   └── tauri.conf.json        # Tauri 应用配置、文件关联与 NSIS / macOS DMG 打包设定
+│   └── tauri.conf.json        # Tauri 应用配置、严格 CSP、文件关联与 NSIS / macOS DMG 打包设定
 ├── crates/icon-gen/           # 纯 Rust 4x SSAA 矢量歪梨图标渲染器（输出 .ico / .icns / PNG / SVG）
-├── src/www/                   # 纯正 ES Modules 模块化前端（全量 29 模块 <= 777 行，Keyed 增量 SVG 与 XSS 防护）
-├── .github/workflows/         # 三端并行 CI (ci.yml) 与定时发布工作流 (scheduled-release-v2.8.1.yml)
-├── CHECKSUMS-MD5.txt          # v2.8.1 发布包 MD5 / SHA256 校验清单
-├── build.ps1                  # Windows MSVC 本地/CI 一键构建、NSIS 打包与 70 项 E2E 自检脚本
-└── VERSION                    # 统一版本源 (当前: 2.8.1)
+├── src/www/                   # 纯正 ES Modules 模块化前端（全量模块 <= 800 行，Keyed 增量 SVG 与 XSS 防护）
+├── tests/contract-checks.mjs  # Node 22+ 自动化契约测试（多文档保存、模态隔离、Visio、AI 与 5000 节点 O(1) 索引）
+├── .github/workflows/         # 三端并行 CI 与契约检查工作流 (ci.yml)
+├── CHECKSUMS-MD5.txt          # 跨平台发布包 MD5 / SHA256 校验清单
+├── build.ps1                  # Windows MSVC 本地/CI 一键构建、NSIS 打包与端到端自检脚本
+└── VERSION                    # 统一版本源 (当前: 2.9.0)
 ```
 
 ---

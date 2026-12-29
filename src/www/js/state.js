@@ -185,7 +185,7 @@ export const BORDER_COLOR_SWATCHES = [
 ];
 
 export const state = {
-  appVersion: "2.8.1",
+  appVersion: "2.9.0",
   bootStartMs: performance.now(),
   bootElapsedMs: 0,
   docs: [],
@@ -303,6 +303,59 @@ export function activeEntry() { return state.docs[state.activeDocIdx]; }
 export function activeDoc() { const e = activeEntry(); return e ? e.doc : null; }
 export function cloneDoc(doc) { return JSON.parse(JSON.stringify(doc)); }
 
+const docIndexCache = new WeakMap();
+
+export function invalidateDocIndex(doc) {
+  if (!doc || typeof doc !== "object") return;
+  doc._structVer = (doc._structVer || 0) + 1;
+  docIndexCache.delete(doc);
+}
+
+function buildDocIndex(doc) {
+  const map = new Map();
+  if (!doc || !doc.root) return map;
+  const stack = [{ node: doc.root, parent: null, depth: 0, isSummary: false }];
+  while (stack.length) {
+    const item = stack.pop();
+    const { node, depth } = item;
+    if (!node || !node.id) continue;
+    if (!map.has(node.id)) map.set(node.id, item);
+    if (!item.isSummary && Array.isArray(node.children)) {
+      for (let i = node.children.length - 1; i >= 0; i--) {
+        stack.push({ node: node.children[i], parent: node, depth: depth + 1, isSummary: false });
+      }
+    }
+  }
+  const sums = doc.summaries || [];
+  for (let i = 0; i < sums.length; i++) {
+    const s = sums[i];
+    if (s && s.summaryNode && s.summaryNode.id && !map.has(s.summaryNode.id)) {
+      map.set(s.summaryNode.id, { node: s.summaryNode, parent: null, depth: 1, isSummary: true });
+    }
+  }
+  return map;
+}
+
+export function getDocIndex(doc) {
+  if (!doc || !doc.root) return new Map();
+  const ver = doc._structVer || 0;
+  const rootChildrenLen = Array.isArray(doc.root.children) ? doc.root.children.length : 0;
+  const sumLen = Array.isArray(doc.summaries) ? doc.summaries.length : 0;
+  const cached = docIndexCache.get(doc);
+  if (
+    cached &&
+    cached.rootRef === doc.root &&
+    cached.structVer === ver &&
+    cached.rootChildrenLen === rootChildrenLen &&
+    cached.sumLen === sumLen
+  ) {
+    return cached.map;
+  }
+  const map = buildDocIndex(doc);
+  docIndexCache.set(doc, { rootRef: doc.root, structVer: ver, rootChildrenLen, sumLen, map });
+  return map;
+}
+
 function cloneNodeLight(n) {
   if (!n || typeof n !== "object") return n;
   const copy = Object.assign({}, n);
@@ -358,15 +411,7 @@ export function findNodeAndParent(root, id, parent, depth = 0) {
 
 export function findNodeInDoc(doc, id) {
   if (!doc || !id) return null;
-  const inTree = findNodeAndParent(doc.root, id, null, 0);
-  if (inTree) return inTree;
-  const sums = doc.summaries || [];
-  for (let i = 0; i < sums.length; i++) {
-    if (sums[i].summaryNode && sums[i].summaryNode.id === id) {
-      return { node: sums[i].summaryNode, parent: null, depth: 1, isSummary: true };
-    }
-  }
-  return null;
+  return getDocIndex(doc).get(id) || null;
 }
 
 export function countDocNodes(root) {
@@ -428,26 +473,38 @@ export function updateUndoStatusLabel() {
   }
 }
 
-export function scheduleAutoSave() {
-  clearTimeout(hooks.autoSaveTimer);
+export function scheduleAutoSave(targetEntry) {
+  const target = targetEntry || activeEntry();
+  if (target && target._autoSaveTimer) {
+    clearTimeout(target._autoSaveTimer);
+    target._autoSaveTimer = null;
+  } else {
+    clearTimeout(hooks.autoSaveTimer);
+  }
   clearTimeout(hooks.stateSyncTimer);
   hooks.stateSyncTimer = setTimeout(() => { hooks.onSaveState(); }, 400);
   if (state.settings.autoSaveEnabled === false) return;
-  hooks.autoSaveTimer = setTimeout(() => {
-    hooks.onSaveSilent();
+  const timerId = setTimeout(() => {
+    if (target && target._autoSaveTimer === timerId) target._autoSaveTimer = null;
+    if (hooks.autoSaveTimer === timerId) hooks.autoSaveTimer = null;
+    hooks.onSaveSilent(target);
   }, 1000);
+  if (target) target._autoSaveTimer = timerId;
+  hooks.autoSaveTimer = timerId;
 }
 
 export function recordUndo(actionLabel) {
   const entry = activeEntry();
   if (!entry) return;
+  invalidateDocIndex(entry.doc);
   const maxUndo = getUndoLimit();
   entry.undo.push({ label: actionLabel || "编辑导图", snapshot: cloneDocLight(entry.doc), ts: Date.now() });
   while (entry.undo.length > maxUndo) entry.undo.shift();
   entry.redo = [];
+  entry.revision = Math.max(entry.revision || 0, entry.savedRevision || 0) + 1;
   entry.dirty = true;
   updateUndoStatusLabel();
-  scheduleAutoSave();
+  scheduleAutoSave(entry);
 }
 
 export function undoSteps(count) {
@@ -462,10 +519,12 @@ export function undoSteps(count) {
     entry.redo.push({ label: lastLabel, snapshot: cloneDocLight(entry.doc), ts: Date.now() });
     entry.doc = prevDoc;
   }
+  invalidateDocIndex(entry.doc);
+  entry.revision = Math.max(entry.revision || 0, entry.savedRevision || 0) + 1;
   entry.dirty = true;
   syncSelection(entry.doc);
   hooks.renderAll();
-  scheduleAutoSave();
+  scheduleAutoSave(entry);
   showToast(n === 1 ? ("已撤销：" + lastLabel) : ("已连续撤销 " + n + " 步（回退至「" + lastLabel + "」前）"));
   return n;
 }
@@ -484,10 +543,12 @@ export function redo() {
   const maxUndo = getUndoLimit();
   while (entry.undo.length > maxUndo) entry.undo.shift();
   entry.doc = nextDoc;
+  invalidateDocIndex(entry.doc);
+  entry.revision = Math.max(entry.revision || 0, entry.savedRevision || 0) + 1;
   entry.dirty = true;
   syncSelection(entry.doc);
   hooks.renderAll();
-  scheduleAutoSave();
+  scheduleAutoSave(entry);
   showToast("已重做：" + label);
   return true;
 }

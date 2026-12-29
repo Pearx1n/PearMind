@@ -1,3 +1,8 @@
+use crate::fs_safe::{
+    atomic_write_bytes, create_file_exclusive, make_sibling_temp_path, replace_file_atomic,
+    validate_ai_url, validate_single_filename, MAX_HTTP_RESPONSE_BYTES, MAX_IMAGE_BYTES,
+    MAX_VSDX_ENTRIES, MAX_VSDX_TOTAL_BYTES, MAX_XML_BYTES,
+};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -39,8 +44,8 @@ mod plat {
     use windows::Win32::Networking::WinHttp::{
         WinHttpCloseHandle, WinHttpConnect, WinHttpCrackUrl, WinHttpOpen, WinHttpOpenRequest,
         WinHttpQueryDataAvailable, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse,
-        WinHttpSendRequest, URL_COMPONENTS, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_FLAG_SECURE,
-        WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
+        WinHttpSendRequest, WinHttpSetTimeouts, URL_COMPONENTS, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+        WINHTTP_FLAG_SECURE, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
     };
     use windows::Win32::System::Com::CoTaskMemFree;
     use windows::Win32::System::Registry::{
@@ -167,33 +172,47 @@ mod plat {
             ..Default::default()
         };
         let rc = unsafe { SHFileOperationW(&mut op) };
-        if (rc == 0 && !op.fAnyOperationsAborted.as_bool()) || !path.exists() {
+        if rc == 0 && !op.fAnyOperationsAborted.as_bool() {
             Ok(())
         } else {
-            Err(format!("移至回收站失败 (code={})", rc))
+            Err(format!("移至回收站失败（原文件已保留，code={}）", rc))
         }
     }
 
-    pub fn open_external_url(url: &str) {
-        let lower = url.to_ascii_lowercase();
+    pub fn open_external_url(url: &str) -> Result<(), String> {
+        let trimmed = url.trim();
+        let lower = trimmed.to_ascii_lowercase();
         if lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("mailto:") {
             unsafe {
-                let _ = ShellExecuteW(None, w!("open"), &HSTRING::from(url), None, None, SW_SHOWNORMAL);
+                let h = ShellExecuteW(None, w!("open"), &HSTRING::from(trimmed), None, None, SW_SHOWNORMAL);
+                if (h.0 as isize) <= 32 {
+                    return Err("无法调用系统默认浏览器打开该链接".to_string());
+                }
             }
+            Ok(())
+        } else {
+            Err("仅允许打开 http(s) 或 mailto 链接".to_string())
         }
     }
 
-    pub fn open_local_path(path: &str) {
-        if Path::new(path).exists() {
-            unsafe {
-                let _ = ShellExecuteW(None, w!("open"), &HSTRING::from(path), None, None, SW_SHOWNORMAL);
+    pub fn open_local_path(path: &str) -> Result<(), String> {
+        let trimmed = path.trim();
+        if trimmed.is_empty() || !Path::new(trimmed).exists() {
+            return Err(format!("本地目标不存在: {}", trimmed));
+        }
+        unsafe {
+            let h = ShellExecuteW(None, w!("open"), &HSTRING::from(trimmed), None, None, SW_SHOWNORMAL);
+            if (h.0 as isize) <= 32 {
+                return Err(format!("无法打开本地路径: {}", trimmed));
             }
         }
+        Ok(())
     }
 
     pub fn http_post_json(url: &str, api_key: &str, body_json: &str) -> Result<(u32, String), String> {
+        validate_ai_url(url, api_key)?;
         unsafe {
-            let url_wide: Vec<u16> = url.encode_utf16().collect();
+            let url_wide: Vec<u16> = url.trim().encode_utf16().collect();
             let mut host_buf = vec![0u16; 256];
             let mut path_buf = vec![0u16; 2048];
             let mut comps = URL_COMPONENTS {
@@ -214,7 +233,7 @@ mod plat {
             let is_https = comps.nScheme.0 == 2;
 
             let h_session = WinHttpOpen(
-                w!("PearMind/2.8"),
+                w!("PearMind/2.9"),
                 WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                 PCWSTR::null(),
                 PCWSTR::null(),
@@ -223,6 +242,7 @@ mod plat {
             if h_session.is_null() {
                 return Err("WinHttpOpen failed".to_string());
             }
+            let _ = WinHttpSetTimeouts(h_session, 10_000, 10_000, 30_000, 60_000);
 
             let res = (|| -> Result<(u32, String), String> {
                 let h_conn = WinHttpConnect(h_session, &HSTRING::from(&host), comps.nPort, 0);
@@ -269,31 +289,39 @@ mod plat {
                         let mut status_code = 0u32;
                         let mut status_len = std::mem::size_of::<u32>() as u32;
                         let mut hdr_idx = 0u32;
-                        let _ = WinHttpQueryHeaders(
+                        WinHttpQueryHeaders(
                             h_req,
                             WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                             PCWSTR::null(),
                             Some(&mut status_code as *mut u32 as *mut _),
                             &mut status_len,
                             &mut hdr_idx,
-                        );
+                        )
+                        .map_err(|e| format!("读取响应状态码失败: {}", e))?;
 
                         let mut resp_bytes = Vec::new();
                         loop {
                             let mut avail = 0u32;
-                            if WinHttpQueryDataAvailable(h_req, &mut avail).is_err() || avail == 0 {
+                            WinHttpQueryDataAvailable(h_req, &mut avail)
+                                .map_err(|e| format!("查询响应数据失败: {}", e))?;
+                            if avail == 0 {
                                 break;
+                            }
+                            if resp_bytes.len().saturating_add(avail as usize) > MAX_HTTP_RESPONSE_BYTES {
+                                return Err("AI 响应体积超过 8 MiB 安全限制".to_string());
                             }
                             let mut chunk = vec![0u8; avail as usize];
                             let mut read = 0u32;
-                            if WinHttpReadData(h_req, chunk.as_mut_ptr() as *mut _, avail, &mut read).is_err()
-                                || read == 0
-                            {
+                            WinHttpReadData(h_req, chunk.as_mut_ptr() as *mut _, avail, &mut read)
+                                .map_err(|e| format!("读取响应正文失败: {}", e))?;
+                            if read == 0 {
                                 break;
                             }
                             resp_bytes.extend_from_slice(&chunk[..read as usize]);
                         }
-                        Ok((status_code, String::from_utf8_lossy(&resp_bytes).to_string()))
+                        let text = String::from_utf8(resp_bytes)
+                            .map_err(|_| "AI 响应包含无效 UTF-8 数据".to_string())?;
+                        Ok((status_code, text))
                     })();
 
                     let _ = WinHttpCloseHandle(h_req);
@@ -459,7 +487,7 @@ mod plat {
         if trash::delete(path).is_ok() || !path.exists() {
             return Ok(());
         }
-        // Fallback for headless CI temp folders where Finder/Trash integration may be restricted
+        // Fallback for headless environments moving to ~/.Trash without ever permanently deleting
         if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
             let trash_dir = home.join(".Trash");
             if fs::create_dir_all(&trash_dir).is_ok() {
@@ -474,50 +502,88 @@ mod plat {
                 }
             }
         }
-        fs::remove_file(path).map_err(|e| format!("移至废纸篓失败: {}", e))
+        Err("移至废纸篓失败：系统未允许访问废纸篓，原文件已保留".to_string())
     }
 
-    pub fn open_external_url(url: &str) {
-        let lower = url.to_ascii_lowercase();
+    pub fn open_external_url(url: &str) -> Result<(), String> {
+        let trimmed = url.trim();
+        let lower = trimmed.to_ascii_lowercase();
         if lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("mailto:") {
             #[cfg(target_os = "macos")]
-            let _ = Command::new("open").arg(url).spawn();
+            let status = Command::new("open").arg(trimmed).spawn().map_err(|e| e.to_string());
             #[cfg(not(target_os = "macos"))]
-            let _ = Command::new("xdg-open").arg(url).spawn();
+            let status = Command::new("xdg-open").arg(trimmed).spawn().map_err(|e| e.to_string());
+            status.map(|_| ())
+        } else {
+            Err("仅允许打开 http(s) 或 mailto 链接".to_string())
         }
     }
 
-    pub fn open_local_path(path: &str) {
-        if Path::new(path).exists() {
-            #[cfg(target_os = "macos")]
-            let _ = Command::new("open").arg(path).spawn();
-            #[cfg(not(target_os = "macos"))]
-            let _ = Command::new("xdg-open").arg(path).spawn();
+    pub fn open_local_path(path: &str) -> Result<(), String> {
+        let trimmed = path.trim();
+        if trimmed.is_empty() || !Path::new(trimmed).exists() {
+            return Err(format!("本地目标不存在: {}", trimmed));
+        }
+        #[cfg(target_os = "macos")]
+        let status = Command::new("open").arg(trimmed).spawn().map_err(|e| e.to_string());
+        #[cfg(not(target_os = "macos"))]
+        let status = Command::new("xdg-open").arg(trimmed).spawn().map_err(|e| e.to_string());
+        status.map(|_| ())
+    }
+
+    struct TempCurlConfig(Option<PathBuf>);
+    impl Drop for TempCurlConfig {
+        fn drop(&mut self) {
+            if let Some(ref p) = self.0 {
+                let _ = fs::remove_file(p);
+            }
         }
     }
 
     pub fn http_post_json(url: &str, api_key: &str, body_json: &str) -> Result<(u32, String), String> {
+        use std::os::unix::fs::OpenOptionsExt;
+        validate_ai_url(url, api_key)?;
+        let max_bytes_str = MAX_HTTP_RESPONSE_BYTES.to_string();
         let mut cmd = Command::new("curl");
-        cmd.args(["-sS", "-X", "POST", "-H", "Content-Type: application/json; charset=utf-8"]);
+        cmd.args([
+            "-sS", "--max-time", "60", "--max-filesize", &max_bytes_str,
+            "-X", "POST", "-H", "Content-Type: application/json; charset=utf-8",
+        ]);
+        let mut cfg_guard = TempCurlConfig(None);
         if !api_key.is_empty() {
-            cmd.arg("-H").arg(format!("Authorization: Bearer {}", api_key));
+            let uniq = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+            let cfg_path = std::env::temp_dir().join(format!(".pearmind-curl-{}-{}.cfg", std::process::id(), uniq));
+            let mut f = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&cfg_path)
+                .map_err(|e| format!("创建临时请求配置失败: {}", e))?;
+            let escaped = api_key.replace('\\', "\\\\").replace('"', "\\\"");
+            writeln!(f, "header = \"Authorization: Bearer {}\"", escaped)
+                .map_err(|e| format!("写入请求配置失败: {}", e))?;
+            cfg_guard.0 = Some(cfg_path.clone());
+            cmd.arg("-K").arg(&cfg_path);
         }
-        cmd.args(["--data-binary", "@-", "-w", "\n%{http_code}", url]);
+        cmd.args(["--data-binary", "@-", "-w", "\n%{http_code}", url.trim()]);
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let mut child = cmd.spawn().map_err(|e| format!("启动 curl 失败: {}", e))?;
         if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(body_json.as_bytes());
+            stdin.write_all(body_json.as_bytes())
+                .map_err(|e| format!("写入请求正文失败: {}", e))?;
         }
         let out = child
             .wait_with_output()
             .map_err(|e| format!("HTTP 请求执行失败: {}", e))?;
+        drop(cfg_guard);
         if !out.status.success() {
             let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
             return Err(if err.is_empty() { "HTTP 请求失败".to_string() } else { err });
         }
-        let full = String::from_utf8_lossy(&out.stdout);
+        let full = String::from_utf8(out.stdout)
+            .map_err(|_| "AI 响应包含无效 UTF-8 数据".to_string())?;
         let (body, code_str) = match full.rfind('\n') {
             Some(idx) => (&full[..idx], full[idx + 1..].trim()),
             None => ("", full.trim()),
@@ -579,7 +645,7 @@ pub fn purge_stale_selftest_records(paths: &AppPaths) {
                 .collect();
             if filtered.len() != orig_len {
                 if let Ok(s) = serde_json::to_string_pretty(&filtered) {
-                    let _ = fs::write(&paths.recent_path, s.as_bytes());
+                    let _ = atomic_write_bytes(&paths.recent_path, s.as_bytes());
                 }
             }
         }
@@ -614,11 +680,8 @@ pub fn load_local_state(paths: &AppPaths) -> (bool, Value) {
 }
 
 pub fn save_local_state(paths: &AppPaths, state_val: &Value) -> Result<(), String> {
-    if let Some(p) = paths.state_path.parent() {
-        fs::create_dir_all(p).map_err(|e| e.to_string())?;
-    }
     let s = serde_json::to_string_pretty(state_val).map_err(|e| e.to_string())?;
-    fs::write(&paths.state_path, s.as_bytes()).map_err(|e| e.to_string())
+    atomic_write_bytes(&paths.state_path, s.as_bytes())
 }
 
 pub fn delete_local_state(paths: &AppPaths) {
@@ -662,11 +725,8 @@ pub fn load_settings(paths: &AppPaths) -> Value {
 }
 
 pub fn save_settings(paths: &AppPaths, settings: &Value) {
-    if let Some(p) = paths.settings_path.parent() {
-        let _ = fs::create_dir_all(p);
-    }
     if let Ok(s) = serde_json::to_string_pretty(settings) {
-        let _ = fs::write(&paths.settings_path, s.as_bytes());
+        let _ = atomic_write_bytes(&paths.settings_path, s.as_bytes());
     }
 }
 
@@ -702,7 +762,7 @@ pub fn add_recent_file(paths: &AppPaths, path: &Path) -> Vec<RecentFile> {
         }
     }
     if let Ok(s) = serde_json::to_string_pretty(&next) {
-        let _ = fs::write(&paths.recent_path, s.as_bytes());
+        let _ = atomic_write_bytes(&paths.recent_path, s.as_bytes());
     }
     next
 }
@@ -743,9 +803,13 @@ pub fn read_document_file(path: &Path) -> Result<Value, String> {
             }
         }
         if let Some(idx) = chosen_idx {
-            let mut entry = zip.by_index(idx).map_err(|e| e.to_string())?;
+            let entry = zip.by_index(idx).map_err(|e| e.to_string())?;
+            let mut limited = entry.take((MAX_XML_BYTES + 1) as u64);
             let mut buf = String::new();
-            entry.read_to_string(&mut buf).map_err(|e| e.to_string())?;
+            limited.read_to_string(&mut buf).map_err(|e| e.to_string())?;
+            if buf.len() > MAX_XML_BYTES {
+                return Err("导图文件超过 32 MiB 限制".to_string());
+            }
             buf
         } else {
             String::new()
@@ -810,25 +874,28 @@ pub fn list_mind_files(dir: &Path) -> Result<Vec<Value>, String> {
 
 pub fn create_mind_file(dir: &Path, raw_name: &str, content: &str) -> Result<Value, String> {
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let clean = raw_name
-        .trim()
-        .trim_matches(|c| matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|'));
-    let base = if clean.is_empty() { "新建导图" } else { clean };
+    let base = validate_single_filename(raw_name)?;
     let lower = base.to_ascii_lowercase();
     let filename = if lower.ends_with(".mind") || lower.ends_with(".pearmind") {
-        base.to_string()
+        base
     } else {
         format!("{}.mind", base)
     };
+    validate_single_filename(&filename)?;
+    let stem = Path::new(&filename).file_stem().and_then(|s| s.to_str()).unwrap_or("新建导图");
+    let ext = Path::new(&filename).extension().and_then(|s| s.to_str()).unwrap_or("mind");
     let mut target = dir.join(&filename);
     let mut idx = 1usize;
-    while target.exists() {
-        let stem = Path::new(&filename).file_stem().and_then(|s| s.to_str()).unwrap_or("新建导图");
-        let ext = Path::new(&filename).extension().and_then(|s| s.to_str()).unwrap_or("mind");
+    loop {
+        if !target.exists() && create_file_exclusive(&target, content.as_bytes()).is_ok() {
+            break;
+        }
         target = dir.join(format!("{} ({}).{}", stem, idx, ext));
         idx += 1;
+        if idx > 10_000 {
+            return Err("同目录重名文件过多，创建失败".to_string());
+        }
     }
-    fs::write(&target, content.as_bytes()).map_err(|e| e.to_string())?;
     Ok(json!({
         "path": target.to_string_lossy(),
         "name": target.file_name().and_then(|s| s.to_str()).unwrap_or("new.mind")
@@ -839,12 +906,7 @@ pub fn rename_mind_file(old_path: &Path, new_name: &str) -> Result<Value, String
     if !old_path.exists() {
         return Err("原文件不存在".to_string());
     }
-    let clean = new_name
-        .trim()
-        .trim_matches(|c| matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|'));
-    if clean.is_empty() {
-        return Err("文件名不能为空".to_string());
-    }
+    let clean = validate_single_filename(new_name)?;
     let old_ext = old_path.extension().and_then(|s| s.to_str()).unwrap_or("mind");
     let lower = clean.to_ascii_lowercase();
     let final_name = if lower.ends_with(".mind")
@@ -852,10 +914,11 @@ pub fn rename_mind_file(old_path: &Path, new_name: &str) -> Result<Value, String
         || lower.ends_with(".pearmin")
         || lower.ends_with(".mindspace")
     {
-        clean.to_string()
+        clean
     } else {
         format!("{}.{}", clean, old_ext)
     };
+    validate_single_filename(&final_name)?;
     let parent = old_path.parent().ok_or_else(|| "无效路径".to_string())?;
     let new_path = parent.join(&final_name);
     if new_path.exists() && new_path != old_path {
@@ -890,19 +953,29 @@ pub fn duplicate_mind_file(src_path: &Path) -> Result<Value, String> {
 }
 
 pub fn write_vsdx_zip(out_path: &Path, entries: &serde_json::Map<String, Value>) -> Result<(), String> {
-    if let Some(p) = out_path.parent() {
-        let _ = fs::create_dir_all(p);
+    let tmp = make_sibling_temp_path(out_path)?;
+    let write_res = (|| -> Result<(), String> {
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+            .map_err(|e| format!("创建临时 VSDX 文件失败: {}", e))?;
+        let mut writer = zip::ZipWriter::new(file);
+        let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        for (name, val) in entries {
+            let txt = val.as_str().unwrap_or("");
+            writer.start_file(name, opts).map_err(|e| e.to_string())?;
+            writer.write_all(txt.as_bytes()).map_err(|e| e.to_string())?;
+        }
+        let finish_file = writer.finish().map_err(|e| e.to_string())?;
+        finish_file.sync_all().map_err(|e| format!("刷新 VSDX 缓存失败: {}", e))?;
+        Ok(())
+    })();
+    if let Err(e) = write_res {
+        let _ = fs::remove_file(&tmp);
+        return Err(e);
     }
-    let file = File::create(out_path).map_err(|e| format!("创建 VSDX 文件失败: {}", e))?;
-    let mut writer = zip::ZipWriter::new(file);
-    let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-    for (name, val) in entries {
-        let txt = val.as_str().unwrap_or("");
-        writer.start_file(name, opts).map_err(|e| e.to_string())?;
-        writer.write_all(txt.as_bytes()).map_err(|e| e.to_string())?;
-    }
-    writer.finish().map_err(|e| e.to_string())?;
-    Ok(())
+    replace_file_atomic(&tmp, out_path)
 }
 
 pub fn read_visio_file(path: &Path) -> Result<Value, String> {
@@ -918,7 +991,18 @@ pub fn read_visio_file(path: &Path) -> Result<Value, String> {
         .to_string();
 
     if ext == ".vdx" {
-        let xml = fs::read_to_string(path).map_err(|e| format!("读取 VDX 文件失败: {}", e))?;
+        let meta = fs::metadata(path).map_err(|e| format!("读取 VDX 信息失败: {}", e))?;
+        if meta.len() > MAX_XML_BYTES as u64 {
+            return Err("VDX 文件超过 32 MiB 限制".to_string());
+        }
+        let file = File::open(path).map_err(|e| format!("读取 VDX 文件失败: {}", e))?;
+        let mut xml = String::new();
+        file.take((MAX_XML_BYTES + 1) as u64)
+            .read_to_string(&mut xml)
+            .map_err(|e| format!("读取 VDX 文件失败: {}", e))?;
+        if xml.len() > MAX_XML_BYTES {
+            return Err("VDX 文件超过 32 MiB 限制".to_string());
+        }
         return Ok(json!({
             "path": path.to_string_lossy(),
             "name": name,
@@ -930,17 +1014,29 @@ pub fn read_visio_file(path: &Path) -> Result<Value, String> {
 
     let file = File::open(path).map_err(|e| format!("打开 VSDX 文件失败: {}", e))?;
     let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("无效的 VSDX 压缩包结构: {}", e))?;
+    if zip.len() > MAX_VSDX_ENTRIES {
+        return Err(format!("VSDX 文件条目数超过限制（最多 {} 项）", MAX_VSDX_ENTRIES));
+    }
     let mut entries = serde_json::Map::new();
+    let mut total_bytes: usize = 0;
     for i in 0..zip.len() {
-        if let Ok(mut entry) = zip.by_index(i) {
-            let ename = entry.name().to_string();
-            let lower = ename.to_ascii_lowercase();
-            if lower.ends_with(".xml") || lower.ends_with(".rels") {
-                let mut buf = String::new();
-                if entry.read_to_string(&mut buf).is_ok() {
-                    entries.insert(ename, Value::String(buf));
-                }
+        let entry = zip.by_index(i).map_err(|e| format!("读取 VSDX 条目失败: {}", e))?;
+        let ename = entry.name().to_string();
+        let lower = ename.to_ascii_lowercase();
+        if lower.ends_with(".xml") || lower.ends_with(".rels") {
+            let mut limited = entry.take((MAX_XML_BYTES + 1) as u64);
+            let mut buf = String::new();
+            limited
+                .read_to_string(&mut buf)
+                .map_err(|e| format!("解析 VSDX 条目 {} 失败: {}", ename, e))?;
+            if buf.len() > MAX_XML_BYTES {
+                return Err(format!("VSDX 单条 XML 超过 32 MiB 限制: {}", ename));
             }
+            total_bytes = total_bytes.saturating_add(buf.len());
+            if total_bytes > MAX_VSDX_TOTAL_BYTES {
+                return Err("VSDX 解压内容总大小超过 64 MiB 安全限制".to_string());
+            }
+            entries.insert(ename, Value::String(buf));
         }
     }
     Ok(json!({
@@ -953,7 +1049,18 @@ pub fn read_visio_file(path: &Path) -> Result<Value, String> {
 }
 
 pub fn read_image_payload(path: &Path) -> Result<Value, String> {
-    let bytes = fs::read(path).map_err(|e| e.to_string())?;
+    let meta = fs::metadata(path).map_err(|e| e.to_string())?;
+    if meta.len() > MAX_IMAGE_BYTES as u64 {
+        return Err("图片文件超过 16 MiB 限制".to_string());
+    }
+    let file = File::open(path).map_err(|e| e.to_string())?;
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    file.take((MAX_IMAGE_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() > MAX_IMAGE_BYTES {
+        return Err("图片文件超过 16 MiB 限制".to_string());
+    }
     let ext = path
         .extension()
         .and_then(|s| s.to_str())

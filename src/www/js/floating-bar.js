@@ -320,10 +320,23 @@ export function updateFloatingBar() {
   bar.style.maxWidth = Math.max(220, stageW - 24) + "px";
 
   const clampedLeft = Math.max(12, Math.min(stageW - barW - 12, Math.round(nodeLeft + nodeW / 2 - barW / 2)));
-  let targetTop = Math.round(nodeTop - barH - 12);
-  if (targetTop < 10) {
-    targetTop = Math.min(stageH - barH - 54, Math.round(nodeTop + nodeH + 12));
+  const aboveTop = Math.round(nodeTop - barH - 12);
+  const belowTop = Math.round(nodeTop + nodeH + 12);
+  let finalLeft = clampedLeft;
+  let targetTop = aboveTop;
+  if (aboveTop < 10) {
+    if (belowTop + barH <= stageH - 54) {
+      targetTop = belowTop;
+    } else if (nodeLeft + nodeW + 14 + barW <= stageW - 12) {
+      finalLeft = Math.round(nodeLeft + nodeW + 14);
+      targetTop = Math.max(10, Math.min(stageH - barH - 54, Math.round(nodeTop + nodeH / 2 - barH / 2)));
+    } else if (nodeLeft - 14 - barW >= 12) {
+      finalLeft = Math.round(nodeLeft - 14 - barW);
+      targetTop = Math.max(10, Math.min(stageH - barH - 54, Math.round(nodeTop + nodeH / 2 - barH / 2)));
+    } else {
+      targetTop = Math.max(10, stageH - barH - 54);
+    }
   }
-  bar.style.left = clampedLeft + "px";
-  bar.style.top = Math.max(10, targetTop) + "px";
+  bar.style.left = finalLeft + "px";
+  bar.style.top = targetTop + "px";
 }

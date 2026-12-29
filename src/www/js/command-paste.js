@@ -1,5 +1,5 @@
 /* Paste Mindmap Command Parser & Modal (Indent / Markdown / OPML / FreeMind) */
-import { el, state, hooks, activeDoc, findNodeInDoc, markNodesCreated, recordUndo, setSelection, showToast } from "./state.js";
+import { el, state, hooks, activeDoc, findNodeInDoc, invalidateDocIndex, markNodesCreated, recordUndo, setSelection, showToast } from "./state.js";
 import { openModal, closeModal, escHtml } from "./modals-core.js";
 import { fitToView } from "./renderer.js";
 import { svgIcon } from "./icons-svg.js";
@@ -296,7 +296,11 @@ export function openCommandPasteModal(initialText) {
       markNodesCreated(collectAllIds(parsed.root, []));
       setSelection([parsed.root.id], parsed.root.id);
     } else {
+      invalidateDocIndex(doc);
+      doc.associations = [];
+      doc.summaries = [];
       doc.root = parsed.root;
+      invalidateDocIndex(doc);
       markNodesCreated(collectAllIds(doc.root, []));
       setSelection([doc.root.id], doc.root.id);
     }
@@ -317,6 +321,16 @@ export function openCommandPasteModal(initialText) {
     const prev = el("cmd-paste-preview");
     const errBox = el("cmd-paste-errors");
     if (!inp || !prev || !errBox) return;
+    const trimmed = String(inp.value || "").trim();
+    const genBtn = el("modal-footer") && el("modal-footer").querySelector(".primary-btn");
+    if (!trimmed) {
+      prev.innerHTML = '<span>格式：<strong>待输入</strong></span><span style="color:var(--ms-text-muted);">粘贴或点击上方示例开始</span>';
+      errBox.style.display = "none";
+      errBox.innerHTML = "";
+      if (genBtn) genBtn.disabled = true;
+      return;
+    }
+    if (genBtn) genBtn.disabled = false;
     lastParsed = parseMindCommand(inp.value);
     const warnCount = lastParsed.errors.length;
     prev.innerHTML =

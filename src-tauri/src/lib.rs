@@ -1,5 +1,6 @@
 pub mod bridge;
 pub mod commands;
+pub mod fs_safe;
 pub mod job;
 pub mod pdf;
 pub mod scheduler;
@@ -79,6 +80,8 @@ pub fn run(cfg: AppLaunchConfig) {
                 ephemeral_app_dir: app_dir_for_exit.clone(),
                 is_headless,
                 is_dirty: AtomicBool::new(false),
+                close_in_progress: AtomicBool::new(false),
+                close_acked: AtomicBool::new(false),
                 force_close: AtomicBool::new(false),
                 selftest_finished: selftest_finished_setup.clone(),
             };
@@ -117,7 +120,7 @@ pub fn run(cfg: AppLaunchConfig) {
             #[cfg(target_os = "windows")]
             {
                 builder = builder.additional_browser_args(
-                    "--renderer-process-limit=2 --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection",
+                    "--renderer-process-limit=2 --disable-features=msWebOOUI,msPdfOOUI",
                 );
                 if let Some(ref dir) = wv2_data_dir {
                     builder = builder.data_directory(dir.clone());
@@ -175,14 +178,19 @@ pub fn run(cfg: AppLaunchConfig) {
                 if let Some(state) = window.try_state::<AppState>() {
                     if !state.force_close.load(Ordering::SeqCst) && !state.is_headless {
                         api.prevent_close();
+                        let was_closing = state.close_in_progress.swap(true, Ordering::SeqCst);
+                        state.close_acked.store(false, Ordering::SeqCst);
                         let _ = window.emit("host:requestClose", json!({}));
-                        if !state.is_dirty.load(Ordering::SeqCst) {
+                        if !was_closing && !state.is_dirty.load(Ordering::SeqCst) {
                             let win_cb = window.clone();
                             let app_cb = window.app_handle().clone();
                             std::thread::spawn(move || {
                                 std::thread::sleep(std::time::Duration::from_millis(2500));
                                 if let Some(st) = app_cb.try_state::<AppState>() {
-                                    if !st.force_close.load(Ordering::SeqCst) {
+                                    if !st.force_close.load(Ordering::SeqCst)
+                                        && !st.close_acked.load(Ordering::SeqCst)
+                                        && !st.is_dirty.load(Ordering::SeqCst)
+                                    {
                                         st.force_close.store(true, Ordering::SeqCst);
                                         let _ = win_cb.close();
                                     }
@@ -218,6 +226,8 @@ pub fn run(cfg: AppLaunchConfig) {
             commands::fs_reveal_in_explorer,
             commands::window_set_state,
             commands::window_set_zoom,
+            commands::window_close_ack,
+            commands::window_cancel_close,
             commands::window_confirm_close,
             commands::file_open,
             commands::file_open_path,
@@ -242,17 +252,23 @@ pub fn run(cfg: AppLaunchConfig) {
     app.run(|app_handle, event| match event {
         #[cfg(any(target_os = "macos", target_os = "ios", target_os = "android"))]
         RunEvent::Opened { urls } => {
+            let mut set_initial = false;
             for u in urls {
                 if let Ok(path) = u.to_file_path() {
                     if path.exists() {
-                        if let Some(st) = app_handle.try_state::<AppState>() {
-                            *st.startup_file.lock().unwrap() = Some(path.clone());
+                        if !set_initial {
+                            if let Some(st) = app_handle.try_state::<AppState>() {
+                                let mut lock = st.startup_file.lock().unwrap();
+                                if lock.is_none() {
+                                    *lock = Some(path.clone());
+                                }
+                            }
+                            set_initial = true;
                         }
                         let _ = app_handle.emit(
                             "host:openFile",
                             json!({ "path": path.to_string_lossy() }),
                         );
-                        break;
                     }
                 }
             }
