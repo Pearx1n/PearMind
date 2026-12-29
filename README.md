@@ -7,7 +7,7 @@
     <img src="https://img.shields.io/badge/Version-v2.9.0-16A34A?style=flat-square" alt="Version v2.9.0" />
     <img src="https://img.shields.io/badge/Core-Rust%20%2B%20Tauri%202.x-orange?style=flat-square" alt="Rust + Tauri 2.x" />
     <img src="https://img.shields.io/badge/Platform-Windows%2011%20%7C%20macOS%20arm64%2Fx64-0078D4?style=flat-square" alt="Windows 11 and macOS arm64/x64" />
-    <img src="https://img.shields.io/badge/Size-2.80%20MiB%20NSIS%20%7C%203.97%20MiB%20DMG-10B981?style=flat-square" alt="2.80 MiB NSIS / 3.97 MiB DMG" />
+    <img src="https://img.shields.io/badge/Size-2.81%20MiB%20NSIS%20%7C%203.98%20MiB%20DMG-10B981?style=flat-square" alt="2.81 MiB NSIS / 3.98 MiB DMG" />
     <img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="MIT License" />
   </p>
 </div>
@@ -20,9 +20,9 @@
 
 思维导图本该轻、快、好看，还不用交月费。梨想就是按这个做的：
 
-- 🪶 **轻到离谱**：基于 **Rust + Tauri 2.x** 调用系统原生浏览器内核（Windows **WebView2** / macOS **WKWebView**），Windows NSIS 安装包只有 **2.80 MiB**（单文件便携版 **5.26 MiB**），macOS `.dmg` 仅 **3.92–3.97 MiB**。不装 Electron 那套动辄百兆的浏览器内核，电脑里跑三个也不心疼。
-- ⚡ **快**：全栈 **Rust 原生后端** + 纯 ES Modules 增量渲染，节点拖拽跟手、改一个字不用等整图重画；实测冷启动 Windows **0.27s**、macOS **0.94s**，发布前跑过 Windows 与 macOS 双端 **70 项端到端自动化自检**。
-- 🎨 **好看**：**54 款布局**（脑图、逻辑图、组织架构、时间轴、鱼骨图、自由画布……）× **64 款配色**，还有多巴胺纯色和双色渐变，怎么搭都出片。
+- 🪶 **轻到离谱**：基于 **Rust + Tauri 2.x** 调用系统原生浏览器内核（Windows **WebView2** / macOS **WKWebView**），Windows NSIS 安装包只有 **2.81 MiB**（单文件便携版 **5.26 MiB**），macOS `.dmg` 仅 **3.93–3.98 MiB**。不装 Electron 那套动辄百兆的浏览器内核，电脑里跑三个也不心疼。
+- ⚡ **快**：全栈 **Rust 原生后端** + 纯 ES Modules 增量渲染 + **WeakMap O(1)** 树索引（5,000 节点全选校验仅 **9.8 ms**），节点拖拽跟手、改一个字不用等整图重画；实测冷启动 Windows **0.41s**、macOS **0.65s**，发布前跑过 Windows 与 macOS 双端 **71 项端到端自动化自检** 与 **24 项契约测试**。
+- 🎨 **好看**：**54 款布局**（脑图、逻辑图、组织架构、时间轴、鱼骨图、自由画布……）× **65 款配色**，还有多巴胺纯色和双色渐变，怎么搭都出片。
 - 🔌 **跟 Office 互通**：导图能直接导出标准 **Visio（`.vsdx`）** 文件，软件里还内置了 Visio 查看器，没装 Visio 也能打开、预览、一键转回可编辑导图。
 - 🔒 **离线优先**：LaTeX 公式、字体、贴纸全部离线可用，文件就存在你自己电脑上，不上传云端、不记账号。
 - 🆓 **免费开源**：MIT 协议，没有订阅、没有内购、没有功能锁，下载就能用全功能。
@@ -40,16 +40,16 @@
 
 ---
 
-## 📦 安装包下载与校验值 (`v2.8.1`)
+## 📦 安装包下载与校验值 (`v2.9.0`)
 
-👉 **[前往 GitHub Releases 下载最新版本 (v2.8.1)](../../releases/latest)**
+👉 **[前往 GitHub Releases 下载最新版本 (v2.9.0)](../../releases/latest)**
 
 | 分发包文件名 | 适用平台与说明 | 文件大小 | MD5 校验值 | SHA256 校验值 |
 | --- | --- | --- | --- | --- |
-| **`PearMind-Win11-Setup-v2.8.1-x64.exe`** | **Windows 10/11 (x64) NSIS 安装包**（自动关联 `.mind` / `.pearmind` 文件与桌面/开始菜单快捷方式） | `2,931,639` B (`2.80 MiB`) | `2592B4388C79066CE9315A8E385E3066` | `BFBF1CD6EC1C042E87D7E6F5AF5F74D250FB25929A67D07CAC5024FE35EEFEBA` |
-| **`PearMind-Win11-Portable-v2.8.1-x64.exe`** | **Windows 10/11 (x64) 单文件便携版**（静态自包含，任意目录双击直接运行） | `5,512,192` B (`5.26 MiB`) | `151AF6EA32D66439B7EC66C298BB24FD` | `DA8545391E0545CB3322783CFC03C7BE2AC5377CD40C82A9E1FADFE467AD6099` |
-| **`PearMind-macOS-v2.8.1-arm64.dmg`** | **macOS Apple Silicon (M1/M2/M3/M4, `arm64`) 磁盘映像**（拖拽 `PearMind.app` 至 `Applications`） | `4,168,028` B (`3.97 MiB`) | `F782F60FF37FCEF2CE73EEAD8288308D` | `80C852EE5B33A87B64678AF4D7E7F91D80677DF4630CB276FEA2A573DF08896F` |
-| **`PearMind-macOS-v2.8.1-x64.dmg`** | **macOS Intel (`x86_64`) 磁盘映像**（拖拽 `PearMind.app` 至 `Applications`） | `4,112,437` B (`3.92 MiB`) | `10EC197C219EAE5EFA53FD122533A04C` | `778C366F70F1F359109BE6E06F96C55BA2155BBAFBD486D5CB1ED540251406B2` |
+| **`PearMind-Win11-Setup-v2.9.0-x64.exe`** | **Windows 10/11 (x64) NSIS 安装包**（自动关联 `.mind` / `.pearmind` 文件与桌面/开始菜单快捷方式） | `2,942,356` B (`2.81 MiB`) | `106C279FC2D9C18F46698CF24E49AF82` | `1739C5461B96A717A6394D2C9CCFDC40E7D7AA10FE7D3C5A80653C3F4BA49538` |
+| **`PearMind-Win11-Portable-v2.9.0-x64.exe`** | **Windows 10/11 (x64) 单文件便携版**（静态自包含，任意目录双击直接运行） | `5,513,728` B (`5.26 MiB`) | `C9400A13C79A954831F338972F00441E` | `EC1062D5DDDB500E0FDA456548D25BAA3378F8E67F6AE07B191714C6FA813AF3` |
+| **`PearMind-macOS-v2.9.0-arm64.dmg`** | **macOS Apple Silicon (M1/M2/M3/M4, `arm64`) 磁盘映像**（拖拽 `PearMind.app` 至 `Applications`） | `4,173,386` B (`3.98 MiB`) | `060EE70F7145A33B7EF599173D8D358A` | `BE77F2AE085283BD107E83D511FBBC4C2CBAE088B7224AB8CB03A449FA4B1849` |
+| **`PearMind-macOS-v2.9.0-x64.dmg`** | **macOS Intel (`x86_64`) 磁盘映像**（拖拽 `PearMind.app` 至 `Applications`） | `4,117,076` B (`3.93 MiB`) | `7C49896A87622C5D0FB1AC132ED0BBE1` | `D384E21A19EFFDA040D588DF4237857C877A717B8503B99347063C788086BA0F` |
 
 > **macOS 首次打开提示**：开源版本暂未购买 Apple 开发者签名公证；如首次双击提示“无法打开 / 无法验证开发者”，在「访达」中对 `PearMind.app` **右键 → 打开**，或在终端执行一次 `xattr -cr /Applications/PearMind.app` 即可正常启动。
 
@@ -57,13 +57,13 @@
 
 ```powershell
 # Windows PowerShell
-Get-FileHash .\PearMind-Win11-Setup-v2.8.1-x64.exe -Algorithm SHA256
-Get-FileHash .\PearMind-Win11-Portable-v2.8.1-x64.exe -Algorithm SHA256
+Get-FileHash .\PearMind-Win11-Setup-v2.9.0-x64.exe -Algorithm SHA256
+Get-FileHash .\PearMind-Win11-Portable-v2.9.0-x64.exe -Algorithm SHA256
 ```
 
 ```bash
 # macOS 终端
-shasum -a 256 PearMind-macOS-v2.8.1-arm64.dmg PearMind-macOS-v2.8.1-x64.dmg
+shasum -a 256 PearMind-macOS-v2.9.0-arm64.dmg PearMind-macOS-v2.9.0-x64.dmg
 ```
 
 ---
@@ -72,11 +72,11 @@ shasum -a 256 PearMind-macOS-v2.8.1-arm64.dmg PearMind-macOS-v2.8.1-x64.dmg
 
 ### 1. Rust + Tauri 2.x 跨平台内核 · 极速冷启与超低占用
 - 摒弃动辄百兆以上的 Electron 运行时，基于 **Rust + Tauri 2.x** 原生驱动 Windows **Edge WebView2** 与 macOS **WKWebView**。
-- Windows NSIS 安装包仅 **`2.80 MiB`**（便携单文件 **`5.26 MiB`**）、macOS `.dmg` 仅 **`3.92–3.97 MiB`**；支持多标签页、`80%–150%` 原生级窗口缩放、界面字号与 `10/30/50` 步撤销历史定制，冷启动耗时仅 `265 ms`（Windows）/ `938 ms`（macOS）。
+- Windows NSIS 安装包仅 **`2.81 MiB`**（便携单文件 **`5.26 MiB`**）、macOS `.dmg` 仅 **`3.93–3.98 MiB`**；支持多标签页、`80%–150%` 原生级窗口缩放、界面字号与 `10/30/50` 步撤销历史定制，冷启动耗时仅 `411 ms`（Windows）/ `649 ms`（macOS）。
 - Windows 下保留 DWM 深浅色标题栏同步与 `PrintToPdf` 导出；macOS 下原生支持 `Cmd` 快捷键、`WKWebView` 矢量 PDF 导出、系统深色模式联动及废纸篓删除。
 
-### 2. 64 款氛围配色 × 多巴胺与线性渐变 × 暗夜护眼画布
-- 内置清新、商务、暗夜、复古四大分类共 **64 款完整导图配色**，并与 Win11 DWM 原生标题栏联动深浅色。
+### 2. 65 款氛围配色 × 多巴胺与线性渐变 × 暗夜护眼画布
+- 内置清新、商务、暗夜、复古四大分类共 **65 款完整导图配色**，并与 Win11 DWM 原生标题栏联动深浅色。
 - 节点与画布均支持 **14 款多巴胺纯色**、**渐变预设** 及 **自定义双色四角度 (`45°/90°/135°/180°`) 线性渐变**（SVG / PNG / PDF 导出全链路保留渐变）。
 - **画布设置卡片化重构**：实时微缩预览 + `点阵 / 方格 / 十字 / 无网格` 四种背景参考线自由切换。
 
@@ -138,7 +138,7 @@ shasum -a 256 PearMind-macOS-v2.8.1-arm64.dmg PearMind-macOS-v2.8.1-x64.dmg
 前置环境：Rust `stable`、Node.js `22+`（通过 `npx @tauri-apps/cli@2` 驱动打包）；Windows 需 MSVC 工具链与系统内置 WebView2 Runtime，macOS 需 Xcode Command Line Tools。
 
 ```powershell
-# Windows x64：一键生成图标、门禁检查、编译 NSIS 安装包并运行 70 项 E2E / Job Object / 单文件自检
+# Windows x64：一键生成图标、门禁检查、编译 NSIS 安装包并运行 71 项 E2E / Job Object / 单文件自检
 powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
