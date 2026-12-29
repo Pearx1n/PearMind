@@ -98,8 +98,8 @@ jobs:
             build/isolated-report.json
 
   macos-universal:
-    name: macOS Apple Silicon & Intel (arm64 E2E + x86_64 DMG)
-    runs-on: macos-15
+    name: macOS Intel & Apple Silicon (x86_64 E2E + arm64 DMG)
+    runs-on: macos-15-intel
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -114,10 +114,10 @@ jobs:
           grep -q "Version-v${VER}" README.md
           echo "Verified VERSION = $VER"
 
-      - name: Setup Rust Toolchain (aarch64 & x86_64)
+      - name: Setup Rust Toolchain (x86_64 & aarch64)
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
+          targets: x86_64-apple-darwin,aarch64-apple-darwin
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
@@ -131,32 +131,31 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-macos15-tauri-${{ hashFiles('Cargo.lock', 'src-tauri/Cargo.toml', 'VERSION') }}
+          key: ${{ runner.os }}-macos15-intel-tauri-${{ hashFiles('Cargo.lock', 'src-tauri/Cargo.toml', 'VERSION') }}
           restore-keys: |
-            ${{ runner.os }}-macos15-tauri-
-            ${{ runner.os }}-arm64-tauri-
+            ${{ runner.os }}-macos15-intel-tauri-
 
-      - name: Run Unit Tests, Generate Icons & Build macOS arm64 DMG
+      - name: Run Unit Tests, Generate Icons & Build macOS x86_64 DMG
         shell: bash
         run: |
           set -euo pipefail
           cargo test --manifest-path src-tauri/Cargo.toml --lib fs_safe
           cargo run --release -p icon-gen -- src-tauri/icons/icon.ico src/www/icon.png "" --tauri-icons src-tauri/icons
-          npx --yes @tauri-apps/cli@2 build --target aarch64-apple-darwin --bundles app,dmg
+          npx --yes @tauri-apps/cli@2 build --target x86_64-apple-darwin --bundles app,dmg
 
-      - name: Verify arm64 Architecture, Run Headless WKWebView E2E Self-Test & Package
+      - name: Verify x86_64 Architecture, Run Headless WKWebView E2E Self-Test & Package
         shell: bash
         run: |
           set -euo pipefail
           VER="$(tr -d '[:space:]' < VERSION)"
-          APP_BIN="target/aarch64-apple-darwin/release/bundle/macos/PearMind.app/Contents/MacOS/PearMind"
+          APP_BIN="target/x86_64-apple-darwin/release/bundle/macos/PearMind.app/Contents/MacOS/PearMind"
           test -x "$APP_BIN"
           LIPO_OUT="$(lipo -info "$APP_BIN")"
           echo "$LIPO_OUT"
-          echo "$LIPO_OUT" | grep -q "arm64"
+          echo "$LIPO_OUT" | grep -q "x86_64"
 
           mkdir -p build dist
-          REPORT="$PWD/build/selftest-macos-arm64.json"
+          REPORT="$PWD/build/selftest-macos-x64.json"
           rm -f "$REPORT"
           set +e
           "$APP_BIN" --self-test "$REPORT"
@@ -170,7 +169,7 @@ jobs:
               sys.exit(exit_code or 1)
           with open(report_path, "r", encoding="utf-8") as f:
               data = json.load(f)
-          print("macOS arm64 self-test:", json.dumps({
+          print("macOS x64 self-test:", json.dumps({
               "exitCode": exit_code,
               "passed": data.get("passed"),
               "totalChecks": data.get("totalChecks"),
@@ -182,32 +181,6 @@ jobs:
           assert int(data.get("totalChecks", 0)) >= 70, f"Expected >= 70 checks, got {data.get('totalChecks')}"
           PY
 
-          DMG_SRC="$(find target/aarch64-apple-darwin/release/bundle/dmg -maxdepth 1 -name '*.dmg' | head -n 1)"
-          test -n "$DMG_SRC"
-          DMG_OUT="dist/PearMind-macOS-v${VER}-arm64.dmg"
-          cp "$DMG_SRC" "$DMG_OUT"
-          SIZE=$(stat -f%z "$DMG_OUT")
-          MD5=$(md5 -q "$DMG_OUT" | tr '[:lower:]' '[:upper:]')
-          SHA=$(shasum -a 256 "$DMG_OUT" | awk '{print toupper($1)}')
-          printf "# PearMind v%s macOS arm64 Checksums\n%s  %s  (%s bytes | SHA256: %s)\n" \
-            "$VER" "$MD5" "$(basename "$DMG_OUT")" "$SIZE" "$SHA" > "dist/CHECKSUMS-macOS-arm64-v${VER}.txt"
-          cat "dist/CHECKSUMS-macOS-arm64-v${VER}.txt"
-
-      - name: Build macOS x86_64 DMG & Verify Architecture
-        shell: bash
-        run: |
-          set -euo pipefail
-          hdiutil detach /Volumes/PearMind 2>/dev/null || true
-          npx --yes @tauri-apps/cli@2 build --target x86_64-apple-darwin --bundles app,dmg
-
-          VER="$(tr -d '[:space:]' < VERSION)"
-          APP_BIN="target/x86_64-apple-darwin/release/bundle/macos/PearMind.app/Contents/MacOS/PearMind"
-          test -x "$APP_BIN"
-          LIPO_OUT="$(lipo -info "$APP_BIN")"
-          echo "$LIPO_OUT"
-          echo "$LIPO_OUT" | grep -q "x86_64"
-
-          mkdir -p dist
           DMG_SRC="$(find target/x86_64-apple-darwin/release/bundle/dmg -maxdepth 1 -name '*.dmg' | head -n 1)"
           test -n "$DMG_SRC"
           DMG_OUT="dist/PearMind-macOS-v${VER}-x64.dmg"
@@ -219,19 +192,45 @@ jobs:
             "$VER" "$MD5" "$(basename "$DMG_OUT")" "$SIZE" "$SHA" > "dist/CHECKSUMS-macOS-x64-v${VER}.txt"
           cat "dist/CHECKSUMS-macOS-x64-v${VER}.txt"
 
-      - name: Upload macOS arm64 Artifacts & Report
+      - name: Build macOS arm64 DMG & Verify Architecture
+        shell: bash
+        run: |
+          set -euo pipefail
+          hdiutil detach /Volumes/PearMind 2>/dev/null || true
+          npx --yes @tauri-apps/cli@2 build --target aarch64-apple-darwin --bundles app,dmg
+
+          VER="$(tr -d '[:space:]' < VERSION)"
+          APP_BIN="target/aarch64-apple-darwin/release/bundle/macos/PearMind.app/Contents/MacOS/PearMind"
+          test -x "$APP_BIN"
+          LIPO_OUT="$(lipo -info "$APP_BIN")"
+          echo "$LIPO_OUT"
+          echo "$LIPO_OUT" | grep -q "arm64"
+
+          mkdir -p dist
+          DMG_SRC="$(find target/aarch64-apple-darwin/release/bundle/dmg -maxdepth 1 -name '*.dmg' | head -n 1)"
+          test -n "$DMG_SRC"
+          DMG_OUT="dist/PearMind-macOS-v${VER}-arm64.dmg"
+          cp "$DMG_SRC" "$DMG_OUT"
+          SIZE=$(stat -f%z "$DMG_OUT")
+          MD5=$(md5 -q "$DMG_OUT" | tr '[:lower:]' '[:upper:]')
+          SHA=$(shasum -a 256 "$DMG_OUT" | awk '{print toupper($1)}')
+          printf "# PearMind v%s macOS arm64 Checksums\n%s  %s  (%s bytes | SHA256: %s)\n" \
+            "$VER" "$MD5" "$(basename "$DMG_OUT")" "$SIZE" "$SHA" > "dist/CHECKSUMS-macOS-arm64-v${VER}.txt"
+          cat "dist/CHECKSUMS-macOS-arm64-v${VER}.txt"
+
+      - name: Upload macOS arm64 Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: PearMind-macOS-arm64-Artifacts
           path: |
             dist/PearMind-macOS-*-arm64.dmg
             dist/CHECKSUMS-macOS-arm64-*.txt
-            build/selftest-macos-arm64.json
 
-      - name: Upload macOS x86_64 Artifacts
+      - name: Upload macOS x86_64 Artifacts & Report
         uses: actions/upload-artifact@v4
         with:
           name: PearMind-macOS-x64-Artifacts
           path: |
             dist/PearMind-macOS-*-x64.dmg
             dist/CHECKSUMS-macOS-x64-*.txt
+            build/selftest-macos-x64.json
