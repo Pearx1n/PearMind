@@ -135,8 +135,8 @@ pub fn run(cfg: AppLaunchConfig) {
                 bridge::apply_dwm_chrome(
                     hwnd.0 as isize,
                     sys_dark,
-                    if sys_dark { "#15261D" } else { "#EEF7EF" },
-                    if sys_dark { "#ECFDF5" } else { "#163020" },
+                    if sys_dark { "#1C1C1E" } else { "#F8F9FB" },
+                    if sys_dark { "#F5F5F7" } else { "#1D1D1F" },
                 );
             }
 

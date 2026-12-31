@@ -465,19 +465,23 @@ const MS = (window.MS = window.MS || {});
       MS.App.openSettingsModalTo("general");
       await nextRaf();
       const dlgEl = document.querySelector(".modal-dialog");
-      const rGen = dlgEl ? dlgEl.getBoundingClientRect() : null;
+      const genTop = dlgEl ? dlgEl.offsetTop : -1;
+      const genH = dlgEl ? dlgEl.offsetHeight : -1;
       const perfTabBtn = document.querySelector('[data-set-tab="performance"]');
       if (perfTabBtn) perfTabBtn.click();
       await nextRaf();
-      const rPerf = dlgEl ? dlgEl.getBoundingClientRect() : null;
-      const settingsStablePos = !!(rGen && rPerf && Math.abs(rGen.top - rPerf.top) <= 1 && Math.abs(rGen.height - rPerf.height) <= 1);
+      const perfTop = dlgEl ? dlgEl.offsetTop : -2;
+      const perfH = dlgEl ? dlgEl.offsetHeight : -2;
+      const settingsStablePos = genH > 300 && Math.abs(genTop - perfTop) <= 1 && Math.abs(genH - perfH) <= 1;
       const setContentEl = document.getElementById("set-content");
       const spModeEl = document.getElementById("sp-perf-mode");
-      const noSetOverflow = !!(setContentEl && setContentEl.scrollWidth <= setContentEl.clientWidth + 2 &&
+      const noSetOverflow = !!(setContentEl && setContentEl.clientWidth > 200 &&
+        setContentEl.scrollWidth <= setContentEl.clientWidth + 2 &&
         spModeEl && dlgEl && spModeEl.getBoundingClientRect().right <= dlgEl.getBoundingClientRect().right + 1);
       MS.Modals.closeModal();
       assert("v271_settings_always_visible_and_perf_overflow", setEntriesVisible && settingsStablePos && noSetOverflow,
-        "menuEntry=" + setEntriesVisible + ", stablePos=" + settingsStablePos + ", noOverflow=" + noSetOverflow +
+        "menuEntry=" + setEntriesVisible + ", stablePos=" + settingsStablePos +
+        " (gen=" + genTop + "/" + genH + ", perf=" + perfTop + "/" + perfH + "), noOverflow=" + noSetOverflow +
         ", cw=" + (setContentEl && setContentEl.clientWidth) + ", sw=" + (setContentEl && setContentEl.scrollWidth));
 
       // V27-13: v2.7.2 Undo Limit (10/30/50, Default 30) & History Panel, Window Zoom IPC & UI Font Size
