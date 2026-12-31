@@ -1,72 +1,108 @@
-# PearMind（梨想）OpenDesign 设计系统契约 (`v2.7.1`)
+# PearMind（梨想）· Liquid Glass 设计系统契约 (`v3.0`)
 
-> 灵感与规范参考 `nexu-io/open-design`：通过一份人类与 AI Agent 共同遵守的设计契约（`DESIGN.md`）+ 单一语义 Token 源（`src/www/css/tokens.css`）+ 自动化样式门禁，保持「梨想清风 Porcelain / Mint / Hairline」全链路一致性。
-
----
-
-## 1. 设计理念与色彩比例（90 / 8 / 2）
-
-PearMind 是长时间沉浸式思考与结构梳理工具，界面退后、思维导图本身成为视觉主体。
-
-- **90% 瓷白与极浅薄荷画布（Porcelain Surfaces）**：三层语义表面清晰区分层级
-  - 画布底座 `--ms-bg`: `#F4FAF6`（Dark: `#0D1912`）
-  - 侧栏 / 顶栏次级面板 `--ms-surface-2`: `#F9FCFA`（Dark: `#122219`）
-  - 浮层卡片 / 弹窗 / 控制条主面 `--ms-surface`: `#FFFFFF`（Dark: `#15261D`）
-- **8% 薄荷冷调发丝线与柔和底衬（Hairline & Mint Soft）**
-  - 默认发丝边框 `--ms-border`: `1px solid #D8EADB`（Dark: `#2A4637`）
-  - 悬停 / 强调边框 `--ms-border-strong`: `#BBE7C6`（Dark: `#375B47`）
-  - 选中柔和衬底 `--ms-accent-soft`: `rgba(22, 163, 74, 0.12)`
-- **2% 焦点薄荷绿与鲜梨青柠（Primary Accent & Lime）**
-  - 主强调色 `--ms-accent`: `#16A34A`（悬停 `--ms-accent-hover`: `#15803D`，Dark 主色 `#4ADE80`）
-  - 鲜梨点缀渐变终点 `--ms-lime`: `#A3E635`
-  - 危险操作 `--ms-danger`: `#EF4444`
-- **默认推荐 6 色「梨想清风」节点/字色板**：
-  - `#163020`（梨想深绿）、`#16A34A`（薄荷主绿）、`#84CC16`（鲜梨青柠）、`#86EFAC`（浅薄荷青）、`#64748B`（冷静暖灰）、`#FFFFFF`（纯净瓷白）。
-  - 多巴胺纯色与流光渐变收拢在 **「更多配色 ▾」** 折叠面板中，保持默认检查器克制高级。
+> **设计主题**：**「PearMind · Liquid Glass」**
+> **设计关键词**：`Minimal` · `Elegant` · `Lightweight` · `Calm` · `Fluid` · `Premium` · `Native` · `Soft Glass` · `Spatial Hierarchy`
+>
+> 以 Apple 原生桌面应用（macOS Tahoe Liquid Glass、Freeform、Keynote、Notes、Finder、MindNode）的克制质感与空间秩序为基准，打造安静、通透、高呼吸感且保留 PearMind 独立品牌辨识度的跨平台思维导图设计体系。
 
 ---
 
-## 2. 控件高度、圆角与阴影阶梯
+## 1. Canvas First 空间层级与布局架构
 
-严格收敛为 3 档高度与 3 档圆角，拒绝随手写死任意像素：
+打开 PearMind 时，第一视觉焦点必须始终落在思维导图画布本身。所有界面铬件以轻量透明玻璃浮层悬浮于无限画布之上，**默认收起左右面板**，最大化画布可用面积：
 
-| 级别 | 高度 Token | 圆角 Token | 适用组件 |
+1. **极简顶部导航栏（`60px`）**：透明融合无厚重横向分割线；
+   - **左侧**：侧边栏切换按钮、品牌梨图标与当前文档名称下拉菜单（收敛文稿库、新建、模板、打开、保存、最近、标签页切换、命令建图、快捷键与关于）；
+   - **中央**：Apple 风格三段式 **Segmented Control**（`导图` · `大纲` · `分屏`），线性图标 + 简短中文，选中项呈纯白悬浮胶囊 + 柔和阴影 + 系统强调色图标；
+   - **右侧**：组合玻璃胶囊容器（撤销 / 重做 / 历史；浅深色快速切换 / 格式检查器画笔；导出与更多二级菜单）。
+2. **沉浸式无限画布（100% 视口底座）**：静态低饱和度四角环境柔光 + `20px` 精细点阵网格（支持纯白与无点阵）。
+3. **底部中央 Liquid Glass 悬浮工具栏（高 `50px`，距底 `20px`，全胶囊圆角）**：常驻 `选择 / 移动画布 / 添加主题 / 编辑文字 / 任务勾选 / 配色 / 更多操作`，当前激活工具呈系统蓝圆形底衬 + 白色图标；自动避让正在编辑的节点。
+4. **左下角缩放控制器（距左 `20px` / 距底 `20px`）**：精简玻璃胶囊（`−` / 缩放比例 / `+` / 适应 / 居中 / 硬件调度状态）。
+5. **右下角专注模式按钮与缩略图控制（距右 `20px` / 距底 `20px`）**：一键进入聚焦演示，支持按需展开小地图。
+6. **按需展开的左侧悬浮面板（`260px`，圆角 `20px`，距边缘 `12px`）**：Finder / Notes 风格玻璃圆角卡片，集成「最近打开 / 个人收藏 / 全部文稿 / 本地文件夹 / 标签分类」与双向同步大纲视图。
+7. **按需展开的右侧格式检查器（`284px`，圆角 `20px`，距边缘 `12px`）**：Keynote 风格三分类（`样式` · `文本` · `布局`）浮动检查器，默认隐藏，点击顶栏画笔按钮平滑滑入。
+8. **文稿库与可视化模板选择器（Finder / Keynote 风格）**：支持真实 SVG 导图缩略图网格、收藏星标、搜索排序与含「真正的空白导图」在内的可视化模板预览。
+
+---
+
+## 2. 统一设计令牌体系（`src/www/css/tokens.css`）
+
+### 2.1 色彩语义系统
+
+| 语义角色 | CSS Token | 浅色模式 (Light) | 深色模式 (Dark) |
 | --- | --- | --- | --- |
-| Compact | `--ms-h-sm` (`28px`) | `--ms-r-sm` (`8px`) | 浮动控制栏按钮、标签页芯片、图标小按钮、`.chip-btn` |
-| Standard | `--ms-h-md` (`32px`) | `--ms-r-sm` (`8px`) | 工具栏按钮、下拉框 `.ctrl-select` / `.field-input`、侧栏搜索框 |
-| Prominent | `--ms-h-lg` (`36px`) | `--ms-r-sm` (`8px`) | 主/次操作按钮 `.primary-btn` / `.secondary-btn` / `.danger-btn`、安装包主按钮 |
-| Card / Popover | — | `--ms-r-md` (`12px`) | 检查器分区卡片、浮动下拉菜单、设置卡片 |
-| Modal / Pill | — | `--ms-r-lg` (`16px`) / `--ms-r-pill` (`999px`) | 对话框 `.modal-dialog`、节点浮动控制栏、全能搜索框 |
+| 主背景 / 画布底 | `--ms-bg` | `#F8F9FB` | `#1C1C1E` |
+| 主要表面 | `--ms-surface` | `#FFFFFF` | `#2C2C2E` |
+| 次级表面 | `--ms-surface-2` | `#F2F4F7` | `#3A3A3C` |
+| 三级悬停表面 | `--ms-surface-3` | `#E8ECF2` | `#48484A` |
+| 主要文字 | `--ms-text` | `#1D1D1F` | `#F5F5F7` |
+| 次级文字 | `--ms-text-muted` | `#6E6E73` | `#AEAEB2` |
+| 辅助文字 | `--ms-text-subtle` | `#86868B` | `#8E8E93` |
+| 系统强调色 | `--ms-accent` | `#007AFF` | `#0A84FF` |
+| 品牌梨绿 | `--ms-brand-pear` | `#65C923` | `#93E34A` |
+| 成功色 | `--ms-success` | `#34C759` | `#30D158` |
+| 警告色 | `--ms-warn` | `#FF9500` | `#FF9F0A` |
+| 错误 / 危险色 | `--ms-danger` | `#FF3B30` | `#FF453A` |
 
-- **阴影仅用薄荷深绿带色调阴影（禁用冷灰石板阴影）**：
-  - 轻量卡片 `--ms-shadow-sm`: `0 2px 8px rgba(22, 48, 32, 0.06)`
-  - 浮层与弹窗 `--ms-shadow`: `0 12px 32px rgba(22, 48, 32, 0.11)`
+### 2.2 玻璃材质（Liquid Glass Surface）
+
+**仅用于工具栏、侧边栏、检查器、菜单、弹窗等 UI 铬件层；严禁对导图节点逐个施加 `backdrop-filter`。**
+
+- 浅色玻璃 `--ms-glass`: `rgba(255, 255, 255, 0.78)`；深色玻璃：`rgba(40, 40, 45, 0.80)`
+- 背景模糊 `--ms-glass-blur`: `blur(20px) saturate(160%)`
+- 高光内描边 `--ms-glass-highlight`: 浅色 `inset 0 1px 0 rgba(255, 255, 255, 0.78)` / 深色 `inset 0 1px 0 rgba(255, 255, 255, 0.14)`
+- 发丝边框 `--ms-border`: 浅色 `rgba(29, 29, 31, 0.09)` / 深色 `rgba(255, 255, 255, 0.12)`
+- 多层环境阴影：
+  - `--ms-shadow-sm`: `0 1px 3px rgba(0, 0, 0, 0.05), 0 4px 12px rgba(0, 0, 0, 0.04)`
+  - `--ms-shadow-float`: `0 4px 16px rgba(0, 0, 0, 0.07), 0 12px 32px rgba(0, 0, 0, 0.06)`
+  - `--ms-shadow`: `0 10px 30px rgba(0, 0, 0, 0.12), 0 24px 60px rgba(0, 0, 0, 0.08)`
+
+### 2.3 圆角阶梯
+
+- 小型控件 `--ms-r-sm`: `8px`
+- 标准控件 `--ms-r-md`: `12px`
+- 大型浮动面板 `--ms-r-panel`: `20px`（`18–22px`）
+- 弹窗 `--ms-r-modal`: `24px`（`22–28px`）
+- 悬浮工具栏与胶囊 `--ms-r-pill`: `999px`
+
+### 2.4 字体与排版层级
+
+- 界面主字体 `--ms-font`: `-apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", sans-serif`
+- 等宽字体 `--ms-font-mono`: `"SF Mono", "JetBrains Mono", "Cascadia Mono", "Consolas", monospace`
+- 排版阶梯：页面标题 `24–28px` · 根主题 `19–22px` · 一级主题 `15–17px` · 普通主题 `13–15px` · 界面正文 `13–14px` · 辅助信息 `11–12px`。
 
 ---
 
-## 3. 五类统一按钮契约
+## 3. 画布环境光与思维导图视觉层级
 
-1. `.primary-btn`：实心薄荷绿 `#16A34A`，白字加粗，主流程提交（「保存并应用」「生成导图」「开始安装」）。
-2. `.secondary-btn`：瓷白底 + `1px` 发丝边框，悬停薄荷绿边框（「取消」「关闭」「高级设置」）。
-3. `.danger-btn`：危险红字 + 柔和红悬停底衬 + 红发丝边框（「移至回收站」「确认卸载」）。
-4. `.icon-btn` / `.icon-btn-sm`：`28×28`（或紧凑胶囊）无折行 SVG 图标按钮，禁止文字被挤压换行。
-5. `.chip-btn` / `.btn-outline`：轻量筛选标签、形状切换、预设示例按钮，激活态填充 `--ms-accent` 或 `--ms-accent-soft`。
+### 3.1 Freeform 空间感画布
+- **浅色模式**：`#F8F9FB` 底座 + 中央极浅纯白光晕 + 四角极低饱和度静态 `radial-gradient`（左上天空蓝、右上薄荷绿、左下薰衣草紫、右下杏橙色），叠加 `20px` 间距、`1.2px` 低透明点阵网格；支持关闭点阵与切换纯净纯白画布。
+- **深色模式**：`#1C1C1E` 深石墨灰底座 + 低亮度柔和环境光 + 低透明点阵。
+- **性能原则**：全部为静态背景，零持续全屏动画，避免 GPU 空耗。
+
+### 3.2 MindNode 级思维导图节点美学
+- **中心主题（Depth 0）**：纯白圆角悬浮卡片（`rx=24`），柔和环境阴影与极细高光边缘，清晰粗体标题，默认示例配带光泽自然渐变的矢量绿色梨子图标（普通文档可在检查器中自由开关）。
+- **一级分支（Depth 1）**：独立 6 色系低饱和度圆角主题卡片（`rx=14`）——天空蓝 `#3987F9`、薰衣草紫 `#9A60ED`、薄荷绿 `#13B480`、杏橙色 `#F78C37`、玫瑰粉 `#ED597B`、青蓝色 `#35AECB`，采用浅色柔和填充、同色系深色高对比文字与轻微边缘高光。
+- **二级及更深层级（Depth 2+）**：默认采用纯净无底块排版 + 彩色分支底线/轻引导线，通过字号、字重、颜色、间距与线条粗细建立自然阅读层次（完全尊重用户手动填充或显式预设形状）。
+- **有机贝塞尔连接线**：自然曲率 + 圆润端点（`stroke-linecap="round"`），线宽逐级收敛：根节点 `3.4px` → 一级 `2.4px` → 深层 `1.5–1.2px`，颜色继承所属分支。
+- **选中状态**：细腻系统蓝焦点环（`#007AFF` / `#0A84FF`）与柔和外发光，严禁因选框边框导致节点布局跳动。
 
 ---
 
-## 4. 图标与排版规范
+## 4. 图标与动效规范
 
-- **统一线框 SVG 图标体系**（`src/www/js/icons-svg.js`）：交互铬件与工具栏使用 `stroke-width="1.75"` 的 `lucide` 风格 SVG，**禁止在侧栏头部、浮动栏、设置导航、右键菜单中混用系统 Emoji**。
-- **中文与数据排版**：主字体 `"Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif`；快捷键/MD5/代码使用 `"JetBrains Mono", "Consolas", monospace`。
+- **统一原创线性 SVG 图标库**（`src/www/js/icons-svg.js`）：参考 SF Symbols 比例与几何韵律，统一 `1.7px` 圆角描边；**严禁使用系统 Emoji 替代功能图标**。
+- **克制自然的微动效**（缓动曲线 `cubic-bezier(0.22, 1, 0.36, 1)`，仅驱动 `transform` / `opacity`）：
+  - 按钮悬停 `120ms`、按下 `scale(0.97)`
+  - 选中变化 `150ms`、工具栏切换 `180ms`
+  - 弹窗展开 `200ms`、主题切换 `220ms`、左右面板展收 `240ms`
+- **无障碍与低配降级**：遵循系统 `prefers-reduced-motion: reduce` 与用户动效开关；当 `HardwareScheduler` 触发降级（`body.perf-degraded`）时自动降低 `backdrop-filter` 模糊半径、阴影层数与非关键动画复杂度。
 
 ---
 
-## 5. Do / Avoid 红线（构建期自动化校验）
+## 5. 工程与质量红线（构建期自动门禁）
 
-- **DO**：所有 UI 颜色、边框、阴影一律引用 `tokens.css` CSS 变量；所有弹窗 HTML 经过官方 `DOMPurify` 白名单清洗。
-- **AVOID**：
-  - 禁止在 UI 铬件 CSS (`tokens.css` / `styles.css`) 中出现冷蓝 `#2563EB`、`rgba(37, 99, 235, ...)` 或纯石板灰黑阴影 `rgba(15, 23, 42, ...)`；
-  - 禁止在 JSX/JS 中拼接未定义的 CSS 类名（如历史遗留的 `ins-section` / `ins-title`）；
-  - 禁止使用 `trustedRawHtml` 绕过清理器；
-  - 禁止非第三方的 `src/www/js/*.js` 超过 `800` 行；
-  - 禁止将 `docs/`（含 `docs/components-preview.html`）或 `其他/` 打入安装包与运行时。
+- **技术路线**：严格保留 **Rust + Tauri 2.x + 原生 ES Modules + Zero-Bundler + CSS Variables**，不引入任何重型前端框架、UI 组件库或远程 CDN 资源。
+- **代码边界**：所有自研 `src/www/js/*.js` 严格控制在 **800 行以内**；DOMPurify XSS 净化机制与 `fs_safe.rs` / CSP 安全边界完整保留；文档生命周期与保存逻辑不混入纯视觉改动。
+- **CSS 门禁**：所有 UI 颜色与阴影统一走 `tokens.css` 变量，禁止遗留旧版 `#2563EB`、`rgba(37, 99, 235, ...)`、`rgba(15, 23, 42, ...)`、未定义类 `ins-section` / `ins-title` 或 `trustedRawHtml`。
+- **响应式与双图对照**：适配 `960×640`、`1280×720`、`1440×900`、`1920×1080`、`2560×1440` 与 `80%–150%` 内部缩放；双图对照先扣除打开面板宽度，再将剩余空间严格 50/50 等分。
