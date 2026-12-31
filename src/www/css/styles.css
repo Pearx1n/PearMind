@@ -836,14 +836,14 @@ body.theme-dark .swatch { border-color: rgba(255, 255, 255, 0.22); }
 }
 .form-error-msg { margin-top: 6px; font-size: 12px; color: var(--ms-danger); min-height: 16px; }
 
-/* Settings Shell (Stable Height Across Tabs) */
+/* Settings Shell (Locked Stable Height Across All Tabs — Zero Vertical Jump) */
 .settings-shell {
   display: flex;
-  flex: 1;
+  flex: 0 0 min(540px, 66vh);
   width: 100%;
   min-width: 0;
   height: min(540px, 66vh);
-  min-height: 440px;
+  min-height: min(540px, 66vh);
   max-height: 66vh;
   overflow: hidden;
 }

@@ -220,10 +220,13 @@ check("本机保存样本的子节点数", 3, reparsed.root.children.length);
 check("本机保存样本的中文文本", "梨想春季发布", reparsed.root.children[0].title);
 
 const html = readFileSync(resolve(base, "src/www/index.html"), "utf8");
-const declaredPalettes = Number(html.match(/data-insp="palette"[^>]*>配色\s*\((\d+)\)/)?.[1]);
-check("配色页签数量与预设数组一致", MS.PalettePresets.list.length, declaredPalettes);
+const hasKeynoteTabs = ['data-insp="style"', 'data-insp="text"', 'data-insp="layout"'].every((s) => html.includes(s));
+check("Keynote 三标签格式检查器完整存在", true, hasKeynoteTabs);
+check("预设配色库包含全部 65 款方案", 65, MS.PalettePresets.list.length);
 const tourCount = Number(JSON.stringify(MS.Templates[0].build()).match(/(\d+) 款清新配色/)?.[1]);
 check("导览中的配色数与预设数组一致", MS.PalettePresets.list.length, tourCount);
+const trueBlankTpl = MS.DocLibrary && MS.DocLibrary.CURATED_TEMPLATES && MS.DocLibrary.CURATED_TEMPLATES.find((t) => t.id === "true-blank");
+check("文稿库内置真正空白单节点模板", 0, trueBlankTpl ? trueBlankTpl.build().root.children.length : -1);
 
 // 12. Non-destructive reopen-same-path + Markdown import opens as unsaved copy
 const origEntry = sample("OpenOne", true);
