@@ -4,6 +4,7 @@ pub mod fs_safe;
 pub mod job;
 pub mod pdf;
 pub mod scheduler;
+pub mod updater;
 
 use commands::AppState;
 use serde_json::json;
@@ -135,8 +136,8 @@ pub fn run(cfg: AppLaunchConfig) {
                 bridge::apply_dwm_chrome(
                     hwnd.0 as isize,
                     sys_dark,
-                    if sys_dark { "#15261D" } else { "#EEF7EF" },
-                    if sys_dark { "#ECFDF5" } else { "#163020" },
+                    if sys_dark { "#1C1C1E" } else { "#F8F9FB" },
+                    if sys_dark { "#F5F5F7" } else { "#1D1D1F" },
                 );
             }
 
@@ -241,6 +242,9 @@ pub fn run(cfg: AppLaunchConfig) {
             commands::ai_request,
             commands::shell_open_external,
             commands::shell_open_local,
+            commands::update_check,
+            commands::update_download,
+            commands::update_install,
             commands::selftest_temp_dir,
             commands::selftest_export_pdf,
             commands::selftest_visio_roundtrip,

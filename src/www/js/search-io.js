@@ -34,7 +34,8 @@ const SETTING_SEARCH_ITEMS = [
   { tab: "animations", ctrlId: "sa-wobble", title: "新建 / 粘贴节点弹性晃动动画", keys: "晃动动画 弹性 晃动 wobble 动效" },
   { tab: "typography", ctrlId: "st-global-font", title: "全局默认节点字体与本机字体库", keys: "字体 font typography" },
   { tab: "shortcuts", ctrlId: "sk-reset", title: "快捷键自定义与恢复默认 (Ctrl+/)", keys: "快捷键 shortcut key" },
-  { tab: "ai_about", ctrlId: "sa-ai-en", title: "AI 智能大纲助手与 API 设置", keys: "ai 助手 模型 api" }
+  { tab: "ai_about", ctrlId: "sa-ai-en", title: "AI 智能大纲助手与 API 设置", keys: "ai 助手 模型 api" },
+  { tab: "ai_about", ctrlId: "set-check-update", title: "检查软件更新与启动自动更新提醒", keys: "更新 升级 新版本 update upgrade check version" }
 ];
 
 export function openSearchBar() {
@@ -343,7 +344,12 @@ export function renderComparePane(forceFit) {
   const mainStage = el("canvas-stage");
   if (!pane) return;
   pane.classList.toggle("open", !!state.compareOpen);
-  if (ws) ws.classList.toggle("compare-swap", !!state.compareOpen && state.compareSide === "left");
+  if (ws) {
+    ws.classList.toggle("compare-active", !!state.compareOpen);
+    ws.classList.toggle("has-left-panel", !!state.fileSidebarOpen);
+    ws.classList.toggle("has-right-panel", !!state.inspectorOpen);
+    ws.classList.toggle("compare-swap", !!state.compareOpen && state.compareSide === "left");
+  }
   if (mainStage) mainStage.classList.toggle("split-active", !!state.compareOpen);
   const cmpBtn = el("btn-compare");
   if (cmpBtn) cmpBtn.classList.toggle("active", !!state.compareOpen);
@@ -469,92 +475,91 @@ export function setupCompareStage() {
 
 export function updatePerfBadge() {
   const badge = el("hud-perf-badge");
-  if (!badge) return;
   const sc = state.scheduler || {};
+  if (document.body && document.body.classList) {
+    document.body.classList.toggle("perf-degraded", !!sc.effectiveDegraded);
+  }
+  if (!badge) return;
   const modeLabel = sc.mode === "performance" ? "性能" : (sc.mode === "powersave" ? "省电" : "均衡");
   badge.classList.toggle("degraded", !!sc.effectiveDegraded);
   if (sc.effectiveDegraded) {
-    badge.textContent = "高载省流 · CPU " + Math.round(sc.cpuPercent || 0) + "% (" + (sc.activeWorkers || 1) + "核)";
+    badge.textContent = "省流 · CPU " + Math.round(sc.cpuPercent || 0) + "%";
   } else {
     badge.textContent = modeLabel + " · " + (sc.activeWorkers || sc.logicalCores || 4) + "线程 · CPU " + Math.round(sc.cpuPercent || 0) + "%";
   }
 }
 
+export function closeAllDropdowns() {
+  if (typeof document.querySelectorAll !== "function") return;
+  document.querySelectorAll(".lg-dropdown.open").forEach((m) => m.classList.remove("open"));
+  document.querySelectorAll("[aria-expanded='true']").forEach((b) => b.setAttribute("aria-expanded", "false"));
+}
+
+export function openDropdownAnchored(menuEl, triggerEl, preferAbove) {
+  if (!menuEl || !triggerEl) return false;
+  const wasOpen = menuEl.classList.contains("open");
+  closeAllDropdowns();
+  if (wasOpen) return false;
+  menuEl.classList.add("open");
+  triggerEl.setAttribute("aria-expanded", "true");
+  const r = triggerEl.getBoundingClientRect();
+  const mw = Math.max(menuEl.offsetWidth || 216, 180);
+  const mh = Math.min(menuEl.offsetHeight || 280, window.innerHeight - 24);
+  let left = Math.round(r.left);
+  if (left + mw > window.innerWidth - 10) left = Math.round(r.right - mw);
+  left = Math.max(10, Math.min(window.innerWidth - mw - 10, left));
+  let top = preferAbove ? Math.round(r.top - mh - 10) : Math.round(r.bottom + 8);
+  if (preferAbove && top < 10) top = Math.min(window.innerHeight - mh - 10, Math.round(r.bottom + 8));
+  if (!preferAbove && top + mh > window.innerHeight - 10) top = Math.max(10, Math.round(r.top - mh - 8));
+  menuEl.style.left = left + "px";
+  menuEl.style.top = top + "px";
+  menuEl.style.maxHeight = Math.max(140, window.innerHeight - 24) + "px";
+  menuEl.style.overflowY = "auto";
+  return true;
+}
+
 export function updateToolbarResponsiveLayout() {
-  const tb = el("main-toolbar");
-  if (!tb) return;
-  const groups = Array.from(tb.querySelectorAll(".tb-group.tb-collapsible"));
-  groups.forEach((g) => g.classList.remove("is-collapsed", "menu-open"));
-  const avail = tb.clientWidth || window.innerWidth;
-  if (avail < 980 || tb.scrollWidth > avail + 4) {
-    const order = ["view", "insert", "node", "file"];
-    for (let i = 0; i < order.length; i++) {
-      const grp = groups.find((g) => g.getAttribute("data-cat") === order[i]);
-      if (grp) grp.classList.add("is-collapsed");
-      if (avail >= 800 && tb.scrollWidth <= avail + 4) break;
-    }
+  const ws = el("main-workspace");
+  if (ws) {
+    ws.classList.toggle("has-left-panel", !!state.fileSidebarOpen);
+    ws.classList.toggle("has-right-panel", !!state.inspectorOpen);
+  }
+  const nav = el("main-toolbar");
+  if (nav) {
+    nav.classList.toggle("is-narrow", (window.innerWidth || 1280) < 980);
   }
 }
 
 export function setupToolbarMenus(onResizeExtra) {
   updateToolbarResponsiveLayout();
   window.addEventListener("resize", () => {
+    closeAllDropdowns();
     updateToolbarResponsiveLayout();
     if (onResizeExtra) onResizeExtra();
   });
 
-  document.querySelectorAll("[data-cat-toggle]").forEach((btn) => {
-    btn.addEventListener("click", (e) => {
+  const bindMenu = (triggerId, menuId, preferAbove) => {
+    const trig = el(triggerId);
+    const menu = el(menuId);
+    if (!trig || !menu) return;
+    trig.addEventListener("click", (e) => {
       e.stopPropagation();
-      const parent = btn.closest(".tb-collapsible");
-      if (!parent) return;
-      const wasOpen = parent.classList.contains("menu-open");
-      document.querySelectorAll(".tb-collapsible.menu-open").forEach((g) => g.classList.remove("menu-open"));
-      if (!wasOpen) {
-        parent.classList.add("menu-open");
-        const menu = parent.querySelector(".tb-group-items");
-        if (menu) {
-          const r = btn.getBoundingClientRect();
-          const mw = menu.offsetWidth || 200;
-          const mh = menu.offsetHeight || 220;
-          const left = Math.max(8, Math.min(window.innerWidth - mw - 8, Math.round(r.left)));
-          const spaceBelow = window.innerHeight - r.bottom - 14;
-          const top = spaceBelow >= Math.min(mh, 140)
-            ? Math.round(r.bottom + 6)
-            : Math.max(8, Math.round(r.top - mh - 6));
-          menu.style.left = left + "px";
-          menu.style.top = top + "px";
-          menu.style.maxHeight = Math.max(140, window.innerHeight - top - 12) + "px";
-          menu.style.overflowY = "auto";
-        }
-      }
+      openDropdownAnchored(menu, trig, preferAbove);
     });
-  });
-  document.querySelectorAll(".tb-collapsible .tb-group-items .tb-btn").forEach((itemBtn) => {
-    itemBtn.addEventListener("click", () => {
-      document.querySelectorAll(".tb-collapsible.menu-open").forEach((g) => g.classList.remove("menu-open"));
+    menu.addEventListener("click", (e) => {
+      if (e.target.closest(".lg-menu-item")) closeAllDropdowns();
     });
-  });
+  };
+  bindMenu("doc-menu-trigger", "doc-dropdown-menu", false);
+  bindMenu("btn-top-more", "top-more-menu", false);
+  bindMenu("dock-btn-more", "dock-more-menu", true);
+
   window.addEventListener("click", (e) => {
-    if (!e.target.closest(".tb-collapsible")) {
-      document.querySelectorAll(".tb-collapsible.menu-open").forEach((g) => g.classList.remove("menu-open"));
+    if (!e.target.closest(".lg-dropdown") && !e.target.closest("#doc-menu-trigger") && !e.target.closest("#btn-top-more") && !e.target.closest("#dock-btn-more") && !e.target.closest("#dock-btn-palette")) {
+      closeAllDropdowns();
     }
   });
   window.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") {
-      document.querySelectorAll(".tb-collapsible.menu-open").forEach((g) => g.classList.remove("menu-open"));
-    }
-  });
-  document.addEventListener("pointerdown", (e) => {
-    const btn = e.target.closest("button");
-    if (!btn || btn.disabled) return;
-    if (!btn.classList.contains("tb-btn") && btn.id !== "btn-fit-view") return;
-    btn.classList.remove("btn-clicked");
-    void btn.offsetWidth;
-    btn.classList.add("btn-clicked");
-    const rip = document.createElement("span");
-    rip.className = "ms-click-ripple";
-    btn.appendChild(rip);
-    setTimeout(() => { btn.classList.remove("btn-clicked"); if (rip.parentNode) rip.remove(); }, 420);
+    if (e.key === "Escape") closeAllDropdowns();
   });
 }

@@ -64,8 +64,8 @@ export function syncHostWindowState(docOverride, uiDarkOverride) {
     title: getEntryDisplayName(entry),
     isDirty: anyDirtyDocs(),
     isDark: uiDark,
-    captionColor: uiDark ? "#15261D" : "#EEF7EF",
-    textColor: uiDark ? "#ECFDF5" : "#163020",
+    captionColor: uiDark ? "#1C1C1E" : "#F8F9FB",
+    textColor: uiDark ? "#F5F5F7" : "#1D1D1F",
     _palDark: !!(pal && pal.isDark)
   });
 }

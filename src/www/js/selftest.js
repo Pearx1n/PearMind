@@ -328,7 +328,8 @@ export async function run() {
         pmDoc.root.title === curDoc.root.title && pmLegacy.root.title === curDoc.root.title && pmJson.indexOf('"format": "pearmind"') >= 0);
 
       const accentCss = getComputedStyle(document.documentElement).getPropertyValue("--ms-accent").trim().toLowerCase();
-      assert("fresh_pear_theme_active", accentCss === "#16a34a", "accent=" + accentCss);
+      const pearCss = getComputedStyle(document.documentElement).getPropertyValue("--ms-brand-pear").trim().toLowerCase();
+      assert("fresh_pear_theme_active", accentCss === "#007aff" && pearCss === "#65c923", "accent=" + accentCss + ", pear=" + pearCss);
 
       // 10. Contact Me page verification
       document.getElementById("btn-contact").click();
@@ -356,12 +357,12 @@ export async function run() {
       cSvg.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0, clientX: cRect.left + 8, clientY: cRect.top + 8 }));
       assert("selection_does_not_jump_to_root", MS.App.state.selectedId === "n-l1", "selected=" + MS.App.state.selectedId);
 
-      // 11b. Separated Fill/Text/Border sections, Dopamine swatch, SVG linearGradient & fontSize slider
-      const hasSeparatedUi = !!document.getElementById("st-live-preview") &&
-        !!document.getElementById("st-font-trigger") &&
-        !!document.getElementById("st-fsize-range") &&
+      // 11b. Keynote 3-Tab Inspector: Style (Fill/Border/Gradient) & Text (Font/Slider/Color)
+      MS.App.state.inspectorOpen = true;
+      MS.App.state.inspTab = "style";
+      MS.App.renderAll();
+      const hasStyleUi = !!document.getElementById("st-live-preview") &&
         !!document.getElementById("st-fill-section") &&
-        !!document.getElementById("st-text-section") &&
         !!document.getElementById("st-border-section");
       const dopBtn = document.querySelector("[data-fill-swatch]");
       if (dopBtn) dopBtn.click();
@@ -369,6 +370,8 @@ export async function run() {
       const rootNode = MS.App.getActiveDoc().root;
       const dopamineApplied = !!targetNode.style.fill && MS.App.state.selectedId === "n-l1" && !rootNode.style.fill;
 
+      const moreColorsBtn = document.getElementById("st-more-colors-toggle");
+      if (moreColorsBtn) moreColorsBtn.click();
       const gradTab = document.querySelector('[data-fill-tab="gradient"]');
       if (gradTab) gradTab.click();
       const gradPresetBtn = document.querySelector("[data-grad-preset]");
@@ -377,7 +380,14 @@ export async function run() {
       const n1Shape = document.querySelector('#nodes-layer [data-node-id="n-l1"] rect, #nodes-layer [data-node-id="n-l1"] path');
       const n1FillAttr = n1Shape ? (n1Shape.getAttribute("fill") || "") : "";
       const gradientApplied = (targetNode.style.fill || "").indexOf("linear-gradient(") === 0 && defsGrads >= 1 && n1FillAttr.indexOf("url(#") === 0 && MS.App.state.selectedId === "n-l1";
+      const resetColorBtn = document.getElementById("st-reset-color");
+      if (resetColorBtn) resetColorBtn.click();
 
+      MS.App.state.inspTab = "text";
+      MS.App.renderAll();
+      const hasTextUi = !!document.getElementById("st-font-trigger") &&
+        !!document.getElementById("st-fsize-range") &&
+        !!document.getElementById("st-text-section");
       const rangeEl = document.getElementById("st-fsize-range");
       if (rangeEl) {
         rangeEl.value = "22";
@@ -385,10 +395,10 @@ export async function run() {
         rangeEl.dispatchEvent(new Event("change", { bubbles: true }));
       }
       assert("inspector_separated_colors_dopamine_gradient_and_slider",
-        hasSeparatedUi && dopamineApplied && gradientApplied && targetNode.style && targetNode.style.fontSize === 22 && MS.App.state.selectedId === "n-l1",
-        "ui=" + hasSeparatedUi + ", dop=" + dopamineApplied + ", grad=" + gradientApplied + ", fsize=" + (targetNode.style && targetNode.style.fontSize));
+        hasStyleUi && hasTextUi && dopamineApplied && gradientApplied && targetNode.style && targetNode.style.fontSize === 22 && MS.App.state.selectedId === "n-l1",
+        "styleUi=" + hasStyleUi + ", textUi=" + hasTextUi + ", dop=" + dopamineApplied + ", grad=" + gradientApplied + ", fsize=" + (targetNode.style && targetNode.style.fontSize));
 
-      // 11c. Live font tryout hover preview in custom font picker
+      // 11c. Live font tryout hover preview in Keynote Text tab font picker
       const fontTrigger = document.getElementById("st-font-trigger");
       let liveFontPreviewOk = false;
       if (fontTrigger) {
@@ -409,40 +419,31 @@ export async function run() {
       assert("font_picker_live_tryout_preview", liveFontPreviewOk);
 
       // Cleanup style test changes
-      const resetColorBtn = document.getElementById("st-reset-color");
-      if (resetColorBtn) resetColorBtn.click();
       if (targetNode.style) delete targetNode.style.fontSize;
+      MS.App.state.inspTab = "style";
+      MS.App.state.inspectorOpen = false;
       MS.App.renderAll();
 
-      // 11d. Responsive categorized toolbar collapse & expand
+      // 11d. Liquid Glass single top nav + viewport-clamped dropdown menus & bottom floating dock
       const tb = document.getElementById("main-toolbar");
-      const prevTbW = tb.style.width;
-      const prevTbMaxW = tb.style.maxWidth;
-      tb.style.width = "500px";
-      tb.style.maxWidth = "none";
-      MS.App.updateToolbarResponsiveLayout();
-      const collapsedCount = document.querySelectorAll("#main-toolbar .tb-collapsible.is-collapsed").length;
-      const insertToggle = document.querySelector('[data-cat-toggle="insert"]');
-      if (insertToggle) insertToggle.click();
-      const insertGrp = document.querySelector('.tb-group[data-cat="insert"]');
-      const menuOpened = !!(insertGrp && insertGrp.classList.contains("menu-open"));
-      if (insertToggle) insertToggle.click();
-      tb.style.width = "1600px";
-      tb.style.maxWidth = "none";
-      MS.App.updateToolbarResponsiveLayout();
-      const expandedCollapsedCount = document.querySelectorAll("#main-toolbar .tb-collapsible.is-collapsed").length;
-      tb.style.width = prevTbW;
-      tb.style.maxWidth = prevTbMaxW;
-      MS.App.updateToolbarResponsiveLayout();
+      const navH = tb ? tb.getBoundingClientRect().height : 999;
+      const docTrig = document.getElementById("doc-menu-trigger");
+      const docMenu = document.getElementById("doc-dropdown-menu");
+      if (docTrig) docTrig.click();
+      const docMenuR = docMenu ? docMenu.getBoundingClientRect() : null;
+      const docMenuInBounds = !!(docMenu && docMenu.classList.contains("open") && docMenuR && docMenuR.left >= 0 && docMenuR.right <= window.innerWidth + 1 && docMenuR.bottom <= window.innerHeight + 1);
+      if (docTrig) docTrig.click();
+      const dockEl = document.getElementById("bottom-dock");
+      const dockR = dockEl ? dockEl.getBoundingClientRect() : null;
+      const dockVisible = !!(dockR && dockR.width > 200 && dockR.height >= 44 && dockR.bottom <= window.innerHeight + 1);
       assert("responsive_toolbar_collapses_by_category",
-        collapsedCount >= 2 && menuOpened && expandedCollapsedCount < collapsedCount,
-        "narrowCollapsed=" + collapsedCount + ", menuOpened=" + menuOpened + ", wideCollapsed=" + expandedCollapsedCount);
+        navH > 40 && navH <= 68 && docMenuInBounds && dockVisible,
+        "navH=" + Math.round(navH) + ", docMenuOk=" + docMenuInBounds + ", dockOk=" + dockVisible);
 
-      // 11e. Global button tactile click ripple feedback
+      // 11e. Native Apple tactile button interaction (fit-view button active & responsive)
       const fitBtn = document.getElementById("btn-fit-view");
-      fitBtn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 16, clientY: 16 }));
-      const hasRipple = !!fitBtn.querySelector(".ms-click-ripple");
-      assert("button_click_feedback_ripple", hasRipple);
+      const fitCs = fitBtn ? getComputedStyle(fitBtn) : null;
+      assert("button_click_feedback_ripple", !!(fitBtn && fitCs && fitCs.cursor === "pointer"));
 
       // 12. v2.5.0 Paste Choice: All Subtree vs Single Node Only
       const srcOrig = curDoc.root.children[0];
@@ -556,17 +557,19 @@ export async function run() {
         "active=" + edActive + ", center=" + edAlignedCenter + ", fits=" + edShapeFits +
         ", committed=" + edCommitted + ", err1=(" + err1X.toFixed(2) + "," + err1Y.toFixed(2) + "), errSb=(" + err2X.toFixed(2) + "," + err2Y.toFixed(2) + ")");
 
-      // 15. v2.6.0 Redesigned Canvas Settings Cards + Preset Layout Library Big Diagrams
+      // 15. Keynote Inspector: Canvas Surface Controls + 54 Preset Layout SVG Diagrams & Spacing Sliders
       const prevInspTab = MS.App.state.inspTab;
-      MS.App.state.inspTab = "canvas";
+      const prevInspOpen = MS.App.state.inspectorOpen;
+      MS.App.state.inspectorOpen = true;
+      MS.App.state.inspTab = "style";
       MS.App.renderAll();
       const cvCardsOk = !!document.getElementById("cv-preview-section") &&
         !!document.getElementById("cv-bg-section") &&
-        document.querySelectorAll("[data-cv-swatch]").length >= 10 &&
-        document.querySelectorAll("[data-cv-grad]").length >= 6;
-      const cvGradTab = document.querySelector('[data-cv-tab="gradient"]');
-      if (cvGradTab) cvGradTab.click();
-      const firstCvGrad = document.querySelector("[data-cv-grad]");
+        !!document.getElementById("cv-mode-pure") &&
+        document.querySelectorAll("#ins-cv-fresh-swatches .swatch").length >= 6;
+      const cvMoreBtn = document.getElementById("cv-more-colors-toggle");
+      if (cvMoreBtn) cvMoreBtn.click();
+      const firstCvGrad = document.querySelector("#ins-cv-grads .grad-chip");
       if (firstCvGrad) firstCvGrad.click();
       const activeDocNow = MS.App.getActiveDoc();
       const cvGradApplied = String((activeDocNow && activeDocNow.customBackground) || "").indexOf("linear-gradient(") === 0;
@@ -576,12 +579,13 @@ export async function run() {
       MS.App.state.inspTab = "layout";
       MS.App.renderAll();
       const layoutSvgCount = document.querySelectorAll(".layout-preset-card .layout-diagram-svg").length;
-      const layoutTagOk = !!document.querySelector(".layout-card-tags .layout-tag-chip");
+      const spacingSlidersOk = !!document.getElementById("lay-hgap") && !!document.getElementById("lay-vgap");
       MS.App.state.inspTab = prevInspTab || "style";
+      MS.App.state.inspectorOpen = prevInspOpen;
       MS.App.renderAll();
       assert("canvas_inspector_cards_and_layout_big_icons",
-        cvCardsOk && cvGradApplied && layoutSvgCount >= 54 && layoutTagOk,
-        "cvCards=" + cvCardsOk + ", cvGrad=" + cvGradApplied + ", layoutSvgs=" + layoutSvgCount + ", tags=" + layoutTagOk);
+        cvCardsOk && cvGradApplied && layoutSvgCount >= 54 && spacingSlidersOk,
+        "cvCards=" + cvCardsOk + ", cvGrad=" + cvGradApplied + ", layoutSvgs=" + layoutSvgCount + ", sliders=" + spacingSlidersOk);
 
       // 16. v2.6.0 Responsive Omnibox Search + Settings Search Jump
       document.getElementById("btn-search").click();

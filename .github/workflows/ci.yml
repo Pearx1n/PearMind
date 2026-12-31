@@ -2,9 +2,9 @@ name: PearMind Cross-Platform Tauri Build & Verification
 
 on:
   push:
-    branches: [ main, 'v2.*' ]
+    branches: [ main, 'v2.*', 'v3.*' ]
   pull_request:
-    branches: [ main, 'v2.*' ]
+    branches: [ main, 'v2.*', 'v3.*' ]
   workflow_dispatch:
 
 jobs:
@@ -82,7 +82,7 @@ jobs:
       - name: Build, Package & Run Full Windows Verification
         shell: pwsh
         run: |
-          cargo test --manifest-path src-tauri\Cargo.toml --lib fs_safe
+          cargo test --manifest-path src-tauri\Cargo.toml --lib
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           powershell -ExecutionPolicy Bypass -File .\build.ps1
 
@@ -139,7 +139,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cargo test --manifest-path src-tauri/Cargo.toml --lib fs_safe
+          cargo test --manifest-path src-tauri/Cargo.toml --lib
           cargo run --release -p icon-gen -- src-tauri/icons/icon.ico src/www/icon.png "" --tauri-icons src-tauri/icons
           npx --yes @tauri-apps/cli@2 build --target x86_64-apple-darwin --bundles app,dmg
 

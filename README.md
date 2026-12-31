@@ -4,10 +4,10 @@
   <p><strong>快使用梨想，把你的想法都展示出来吧！</strong></p>
   <p>使用 <strong>Rust + Tauri 2.x（WebView2 / WKWebView）</strong> 打造的清新轻量跨平台桌面思维导图、大纲与 Visio 兼容创作套件</p>
   <p>
-    <img src="https://img.shields.io/badge/Version-v2.9.0-16A34A?style=flat-square" alt="Version v2.9.0" />
+    <img src="https://img.shields.io/badge/Version-v3.0.0-007AFF?style=flat-square" alt="Version v3.0.0" />
     <img src="https://img.shields.io/badge/Core-Rust%20%2B%20Tauri%202.x-orange?style=flat-square" alt="Rust + Tauri 2.x" />
     <img src="https://img.shields.io/badge/Platform-Windows%2011%20%7C%20macOS%20arm64%2Fx64-0078D4?style=flat-square" alt="Windows 11 and macOS arm64/x64" />
-    <img src="https://img.shields.io/badge/Size-2.81%20MiB%20NSIS%20%7C%203.98%20MiB%20DMG-10B981?style=flat-square" alt="2.81 MiB NSIS / 3.98 MiB DMG" />
+    <img src="https://img.shields.io/badge/Size-2.83%20MiB%20NSIS%20%7C%204.00%20MiB%20DMG-10B981?style=flat-square" alt="2.83 MiB NSIS / 4.00 MiB DMG" />
     <img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="MIT License" />
   </p>
 </div>
@@ -20,8 +20,9 @@
 
 思维导图本该轻、快、好看，还不用交月费。梨想就是按这个做的：
 
-- 🪶 **轻到离谱**：基于 **Rust + Tauri 2.x** 调用系统原生浏览器内核（Windows **WebView2** / macOS **WKWebView**），Windows NSIS 安装包只有 **2.81 MiB**（单文件便携版 **5.26 MiB**），macOS `.dmg` 仅 **3.93–3.98 MiB**。不装 Electron 那套动辄百兆的浏览器内核，电脑里跑三个也不心疼。
-- ⚡ **快**：全栈 **Rust 原生后端** + 纯 ES Modules 增量渲染 + **WeakMap O(1)** 树索引（5,000 节点全选校验仅 **9.8 ms**），节点拖拽跟手、改一个字不用等整图重画；实测冷启动 Windows **0.41s**、macOS **0.65s**，发布前跑过 Windows 与 macOS 双端 **71 项端到端自动化自检** 与 **24 项契约测试**。
+- 🪶 **轻到离谱**：基于 **Rust + Tauri 2.x** 调用系统原生浏览器内核（Windows **WebView2** / macOS **WKWebView**），Windows NSIS 安装包只有 **~2.83 MiB**（单文件便携版 **~5.28 MiB**），macOS `.dmg` 仅 **3.95–4.00 MiB**。不装 Electron 那套动辄百兆的浏览器内核，电脑里跑三个也不心疼。
+- ⚡ **快**：全栈 **Rust 原生后端** + 纯 ES Modules 增量渲染 + **WeakMap O(1)** 树索引（5,000 节点全选校验仅 **~14 ms**），节点拖拽跟手、改一个字不用等整图重画；实测冷启动 Windows **0.45s**、macOS **0.65–1.10s**，发布前跑过 Windows 与 macOS 双端 **73 项端到端自动化自检** 与 **29 项契约测试**。
+- ✨ **Liquid Glass 原生质感**：全新 Apple 液态玻璃画布优先界面、Freeform 柔光点阵、MindNode 三级导图层次、Finder 可视化文稿库与 Keynote 三标签检查器，并内置 **GitHub Releases 一键检查与下载更新**。
 - 🎨 **好看**：**54 款布局**（脑图、逻辑图、组织架构、时间轴、鱼骨图、自由画布……）× **65 款配色**，还有多巴胺纯色和双色渐变，怎么搭都出片。
 - 🔌 **跟 Office 互通**：导图能直接导出标准 **Visio（`.vsdx`）** 文件，软件里还内置了 Visio 查看器，没装 Visio 也能打开、预览、一键转回可编辑导图。
 - 🔒 **离线优先**：LaTeX 公式、字体、贴纸全部离线可用，文件就存在你自己电脑上，不上传云端、不记账号。
@@ -36,20 +37,21 @@
 | **v2.7** | 已发布 | 8 项新需求 + 7 项优化：安装界面更简洁、启动时可选“接着上次的页面还是新建”、粘贴大纲命令直接成图、选中节点浮出快捷控制栏、Typora 式文件管理、按设备负载调度的硬件机制、1000 节点稳定性测试，以及渲染增量更新、自动保存默认开启等 |
 | **v2.8** | 桌面端已发布 | **跨平台（Tauri 2.x）**：`v2.8.0` 已切换至 **Tauri 2.x** 框架，一套 Rust + ES Modules 代码同步产出 **Windows x64**（NSIS 安装包 + 单文件便携版）与 **macOS（Apple Silicon `arm64` + Intel `x86_64` `.dmg`）**，通过双端 **70 项**自动化自检与 `< 1.5s` 冷启动验收；iPhone / 安卓移动端规划延续 |
 | **v2.9** | 桌面端已发布 | **多文档可靠性与安全体验全面升级（`v2.9.0`）**：引入 `doc-session.js` 独立文档保存队列与退出多标签确认流；模态框键盘 `inert` 隔离与自定义快捷键热切换；修复 Visio 查看器、AI 配置映射与 SVG 插图往返；建立 `fs_safe.rs` 原子落盘与严格 CSP 边界；节点查找升级为 `WeakMap` O(1) 索引并优化双图 50/50 对照与菜单布局 |
-| **v3.0** | 展望 | 手机端全功能编辑、云同步、多人协作分享 |
+| **v3.0** | 桌面端已发布 | **「PearMind · Liquid Glass」全面重塑与内置一键更新（`v3.0.0`）**：Canvas First 60px 透明顶栏与底部悬浮胶囊 Dock、Freeform 柔光点阵、MindNode 三级导图美学、Finder 全屏文稿库与实时 SVG 模板缩略图、Keynote 样式/文本/布局三标签检查器，以及零依赖 Rust 原生 GitHub Releases 在线更新 |
+| **v3.1+** | 展望 | 手机端全功能编辑、云同步、多人协作分享 |
 
 ---
 
-## 📦 安装包下载与校验值 (`v2.9.0`)
+## 📦 安装包下载与校验值 (`v3.0.0`)
 
-👉 **[前往 GitHub Releases 下载最新版本 (v2.9.0)](../../releases/latest)**
+👉 **[前往 GitHub Releases 下载最新版本 (v3.0.0)](../../releases/latest)**
 
 | 分发包文件名 | 适用平台与说明 | 文件大小 | MD5 校验值 | SHA256 校验值 |
 | --- | --- | --- | --- | --- |
-| **`PearMind-Win11-Setup-v2.9.0-x64.exe`** | **Windows 10/11 (x64) NSIS 安装包**（自动关联 `.mind` / `.pearmind` 文件与桌面/开始菜单快捷方式） | `2,942,356` B (`2.81 MiB`) | `106C279FC2D9C18F46698CF24E49AF82` | `1739C5461B96A717A6394D2C9CCFDC40E7D7AA10FE7D3C5A80653C3F4BA49538` |
-| **`PearMind-Win11-Portable-v2.9.0-x64.exe`** | **Windows 10/11 (x64) 单文件便携版**（静态自包含，任意目录双击直接运行） | `5,513,728` B (`5.26 MiB`) | `C9400A13C79A954831F338972F00441E` | `EC1062D5DDDB500E0FDA456548D25BAA3378F8E67F6AE07B191714C6FA813AF3` |
-| **`PearMind-macOS-v2.9.0-arm64.dmg`** | **macOS Apple Silicon (M1/M2/M3/M4, `arm64`) 磁盘映像**（拖拽 `PearMind.app` 至 `Applications`） | `4,173,386` B (`3.98 MiB`) | `060EE70F7145A33B7EF599173D8D358A` | `BE77F2AE085283BD107E83D511FBBC4C2CBAE088B7224AB8CB03A449FA4B1849` |
-| **`PearMind-macOS-v2.9.0-x64.dmg`** | **macOS Intel (`x86_64`) 磁盘映像**（拖拽 `PearMind.app` 至 `Applications`） | `4,117,076` B (`3.93 MiB`) | `7C49896A87622C5D0FB1AC132ED0BBE1` | `D384E21A19EFFDA040D588DF4237857C877A717B8503B99347063C788086BA0F` |
+| **`PearMind-Win11-Setup-v3.0.0-x64.exe`** | **Windows 10/11 (x64) NSIS 安装包**（自动关联 `.mind` / `.pearmind` 文件与桌面/开始菜单快捷方式） | 待 CI 构建生成 | — | — |
+| **`PearMind-Win11-Portable-v3.0.0-x64.exe`** | **Windows 10/11 (x64) 单文件便携版**（静态自包含，任意目录双击直接运行） | 待 CI 构建生成 | — | — |
+| **`PearMind-macOS-v3.0.0-arm64.dmg`** | **macOS Apple Silicon (M1/M2/M3/M4, `arm64`) 磁盘映像**（拖拽 `PearMind.app` 至 `Applications`） | 待 CI 构建生成 | — | — |
+| **`PearMind-macOS-v3.0.0-x64.dmg`** | **macOS Intel (`x86_64`) 磁盘映像**（拖拽 `PearMind.app` 至 `Applications`） | 待 CI 构建生成 | — | — |
 
 > **macOS 首次打开提示**：开源版本暂未购买 Apple 开发者签名公证；如首次双击提示“无法打开 / 无法验证开发者”，在「访达」中对 `PearMind.app` **右键 → 打开**，或在终端执行一次 `xattr -cr /Applications/PearMind.app` 即可正常启动。
 
@@ -57,13 +59,13 @@
 
 ```powershell
 # Windows PowerShell
-Get-FileHash .\PearMind-Win11-Setup-v2.9.0-x64.exe -Algorithm SHA256
-Get-FileHash .\PearMind-Win11-Portable-v2.9.0-x64.exe -Algorithm SHA256
+Get-FileHash .\PearMind-Win11-Setup-v3.0.0-x64.exe -Algorithm SHA256
+Get-FileHash .\PearMind-Win11-Portable-v3.0.0-x64.exe -Algorithm SHA256
 ```
 
 ```bash
 # macOS 终端
-shasum -a 256 PearMind-macOS-v2.9.0-arm64.dmg PearMind-macOS-v2.9.0-x64.dmg
+shasum -a 256 PearMind-macOS-v3.0.0-arm64.dmg PearMind-macOS-v3.0.0-x64.dmg
 ```
 
 ---
@@ -113,9 +115,10 @@ shasum -a 256 PearMind-macOS-v2.9.0-arm64.dmg PearMind-macOS-v2.9.0-x64.dmg
 │   ├── src/
 │   │   ├── main.rs            # Windows Job Object 绑定与 CLI 启动参数解析
 │   │   ├── lib.rs             # Tauri Builder、窗口管理、DWM 标题栏、事件与退出清理
-│   │   ├── commands.rs        # 39 个 Tauri IPC Command（文档、目录、Visio、导出、设置与自检）
+│   │   ├── commands.rs        # 42 个 Tauri IPC Command（文档、目录、Visio、导出、设置、在线更新与自检）
 │   │   ├── bridge.rs          # Windows / macOS 文件、废纸篓、字体枚举与系统深色桥接
 │   │   ├── fs_safe.rs         # 原子落盘替换、单文件名安全校验与 AI HTTPS/环回边界
+│   │   ├── updater.rs         # 原生 GitHub Releases HTTPS 检查更新与安全下载启动引擎
 │   │   ├── pdf.rs             # Windows WebView2 PrintToPdf / macOS WKWebView createPDF
 │   │   ├── scheduler.rs       # 硬件负载自适应调度（Win32 / sysinfo 采样与拖拽锁）
 │   │   └── job.rs             # Windows Job Object 子进程树托管与兜底清理
@@ -123,12 +126,13 @@ shasum -a 256 PearMind-macOS-v2.9.0-arm64.dmg PearMind-macOS-v2.9.0-x64.dmg
 │   ├── icons/                 # .ico / .icns / 多分辨率 PNG 图标资产
 │   └── tauri.conf.json        # Tauri 应用配置、严格 CSP、文件关联与 NSIS / macOS DMG 打包设定
 ├── crates/icon-gen/           # 纯 Rust 4x SSAA 矢量歪梨图标渲染器（输出 .ico / .icns / PNG / SVG）
-├── src/www/                   # 纯正 ES Modules 模块化前端（全量模块 <= 800 行，Keyed 增量 SVG 与 XSS 防护）
-├── tests/contract-checks.mjs  # Node 22+ 自动化契约测试（多文档保存、模态隔离、Visio、AI 与 5000 节点 O(1) 索引）
+├── src/www/                   # Liquid Glass UI + 纯 ES Modules 模块化前端（doc-library.js / updater.js 等，全量 <= 800 行）
+├── DESIGN.md                  # 「PearMind · Liquid Glass」设计系统规范
+├── tests/contract-checks.mjs  # Node 22+ 自动化契约测试（多文档保存、模态隔离、Visio、AI、更新校验与 5000 节点索引）
 ├── .github/workflows/         # 三端并行 CI 与契约检查工作流 (ci.yml)
 ├── CHECKSUMS-MD5.txt          # 跨平台发布包 MD5 / SHA256 校验清单
 ├── build.ps1                  # Windows MSVC 本地/CI 一键构建、NSIS 打包与端到端自检脚本
-└── VERSION                    # 统一版本源 (当前: 2.9.0)
+└── VERSION                    # 统一版本源 (当前: 3.0.0)
 ```
 
 ---

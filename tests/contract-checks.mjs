@@ -220,10 +220,13 @@ check("本机保存样本的子节点数", 3, reparsed.root.children.length);
 check("本机保存样本的中文文本", "梨想春季发布", reparsed.root.children[0].title);
 
 const html = readFileSync(resolve(base, "src/www/index.html"), "utf8");
-const declaredPalettes = Number(html.match(/data-insp="palette"[^>]*>配色\s*\((\d+)\)/)?.[1]);
-check("配色页签数量与预设数组一致", MS.PalettePresets.list.length, declaredPalettes);
+const hasKeynoteTabs = ['data-insp="style"', 'data-insp="text"', 'data-insp="layout"'].every((s) => html.includes(s));
+check("Keynote 三标签格式检查器完整存在", true, hasKeynoteTabs);
+check("预设配色库包含全部 65 款方案", 65, MS.PalettePresets.list.length);
 const tourCount = Number(JSON.stringify(MS.Templates[0].build()).match(/(\d+) 款清新配色/)?.[1]);
 check("导览中的配色数与预设数组一致", MS.PalettePresets.list.length, tourCount);
+const trueBlankTpl = MS.DocLibrary && MS.DocLibrary.CURATED_TEMPLATES && MS.DocLibrary.CURATED_TEMPLATES.find((t) => t.id === "true-blank");
+check("文稿库内置真正空白单节点模板", 0, trueBlankTpl ? trueBlankTpl.build().root.children.length : -1);
 
 // 12. Non-destructive reopen-same-path + Markdown import opens as unsaved copy
 const origEntry = sample("OpenOne", true);
@@ -270,6 +273,12 @@ const sel5kMs = performance.now() - t0;
 check("5000 个节点全选后仍保留全部 ID", 5000, state.selectedIds.length);
 assertTrue("5000 节点全选与校验耗时 < 25ms", sel5kMs < 25, "sel5kMs=" + sel5kMs.toFixed(2));
 assertTrue("O(1) findNodeInDoc 可命中深层末节点", findNodeInDoc(mDoc, nodes[4999].id)?.node === nodes[4999]);
+
+// 14. Auto-Updater SemVer & Size Formatting
+check("更新版本比较：2.9.0 -> 3.0.0 识别为新版", 1, MS.Updater.compareVersions("2.9.0", "3.0.0"));
+check("更新版本比较：3.0.0 -> 3.0.0 识别为相同", 0, MS.Updater.compareVersions("3.0.0", "3.0.0"));
+check("更新版本比较：3.1.0 -> 3.0.0 识别为旧版", -1, MS.Updater.compareVersions("3.1.0", "3.0.0"));
+check("安装包体积格式化：2964541 bytes", "2.83 MiB", MS.Updater.formatBytes(2964541));
 
 for (const key of ["justCreatedTimer", "autoSaveTimer", "stateSyncTimer", "toastTimer"]) clearTimeout(hooks[key]);
 

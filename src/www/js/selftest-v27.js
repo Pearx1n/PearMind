@@ -348,7 +348,9 @@ const MS = (window.MS = window.MS || {});
         });
       }
       MS.App.renderAll({ skipHostState: true });
-      const pillTxt = (document.getElementById("undo-status-label") && document.getElementById("undo-status-label").textContent) || "";
+      const pillEl9 = document.getElementById("undo-status-label");
+      const pillTxt = (pillEl9 && pillEl9.textContent) || "";
+      const pillTitle = (pillEl9 && pillEl9.title) || "";
       let undo50Ok = true;
       for (let u = 0; u < 50; u++) { if (!MS.App.undo()) { undo50Ok = false; break; } }
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "/", ctrlKey: true, bubbles: true }));
@@ -360,7 +362,7 @@ const MS = (window.MS = window.MS || {});
         document.querySelectorAll("#compare-svg g").length >= 1;
       MS.App.toggleComparePane(false);
       assert("v27_undo50_shortcuts_modal_and_compare",
-        pillTxt.indexOf("可撤销：") === 0 && undo50Ok && shortcutModalOk && cmpOk,
+        pillTxt.indexOf("/30") > 0 && pillTitle.indexOf("可撤销：") === 0 && undo50Ok && shortcutModalOk && cmpOk,
         "pill=" + pillTxt + ", undo50=" + undo50Ok + ", cmp=" + cmpOk);
 
       // V27-10: v2.7.1 Font Apply, One-Click Palette Override Clear, 50/50 Split Click-to-Edit, Dark Mode & 800px Width
@@ -436,7 +438,7 @@ const MS = (window.MS = window.MS || {});
       const svgFontAfterFb = (document.querySelector('#nodes-layer [data-node-id="n-l1"] .node-title-text')?.getAttribute("font-family")) || "";
       const fbCommitOk = !!(fbFontPop && MS.App.findNodeInDoc(fDoc, "n-l1")?.node?.style?.fontFamily === "KaiTi" && svgFontAfterFb.indexOf("KaiTi") >= 0);
 
-      MS.App.state.inspTab = "style";
+      MS.App.state.inspTab = "text";
       MS.App.state.inspectorOpen = true;
       MS.App.renderAll({ skipHostState: true });
       const stTrig = document.getElementById("st-font-trigger");
@@ -453,20 +455,33 @@ const MS = (window.MS = window.MS || {});
       assert("v27_node_font_commit_persists", fbCommitOk && stCommitOk && domCnt === 1,
         "fbOk=" + fbCommitOk + ", stOk=" + stCommitOk + ", domCnt=" + domCnt + ", fbSvg=" + svgFontAfterFb + ", stSvg=" + svgFontAfterSt);
 
-      // V27-12: Single Settings Entry & Performance Tab Zero Horizontal Overflow
+      // V27-12: Settings Menu Reachability, Zero-Jump Tab Stability & Performance Tab Zero Horizontal Overflow
+      const docMenuTrig = document.getElementById("doc-menu-trigger");
+      if (docMenuTrig) docMenuTrig.click();
       const topSetBtn = document.getElementById("btn-settings");
-      const tbSetBtn = document.getElementById("btn-toolbar-settings");
       const topSetR = topSetBtn ? topSetBtn.getBoundingClientRect() : null;
-      const setEntriesVisible = !!(topSetR && topSetR.width > 0 && topSetR.right <= window.innerWidth + 1 && !tbSetBtn);
-      MS.App.openSettingsModalTo("performance");
+      const setEntriesVisible = !!(topSetR && topSetR.width > 0 && topSetR.right <= window.innerWidth + 1);
+      if (docMenuTrig) docMenuTrig.click();
+      MS.App.openSettingsModalTo("general");
+      await nextRaf();
+      const dlgEl = document.querySelector(".modal-dialog");
+      const genTop = dlgEl ? dlgEl.offsetTop : -1;
+      const genH = dlgEl ? dlgEl.offsetHeight : -1;
+      const perfTabBtn = document.querySelector('[data-set-tab="performance"]');
+      if (perfTabBtn) perfTabBtn.click();
+      await nextRaf();
+      const perfTop = dlgEl ? dlgEl.offsetTop : -2;
+      const perfH = dlgEl ? dlgEl.offsetHeight : -2;
+      const settingsStablePos = genH > 300 && Math.abs(genTop - perfTop) <= 1 && Math.abs(genH - perfH) <= 1;
       const setContentEl = document.getElementById("set-content");
       const spModeEl = document.getElementById("sp-perf-mode");
-      const dlgEl = document.querySelector(".modal-dialog");
-      const noSetOverflow = !!(setContentEl && setContentEl.scrollWidth <= setContentEl.clientWidth + 2 &&
+      const noSetOverflow = !!(setContentEl && setContentEl.clientWidth > 200 &&
+        setContentEl.scrollWidth <= setContentEl.clientWidth + 2 &&
         spModeEl && dlgEl && spModeEl.getBoundingClientRect().right <= dlgEl.getBoundingClientRect().right + 1);
       MS.Modals.closeModal();
-      assert("v271_settings_always_visible_and_perf_overflow", setEntriesVisible && noSetOverflow,
-        "singleEntry=" + setEntriesVisible + ", dupRemoved=" + (!tbSetBtn) + ", noOverflow=" + noSetOverflow +
+      assert("v271_settings_always_visible_and_perf_overflow", setEntriesVisible && settingsStablePos && noSetOverflow,
+        "menuEntry=" + setEntriesVisible + ", stablePos=" + settingsStablePos +
+        " (gen=" + genTop + "/" + genH + ", perf=" + perfTop + "/" + perfH + "), noOverflow=" + noSetOverflow +
         ", cw=" + (setContentEl && setContentEl.clientWidth) + ", sw=" + (setContentEl && setContentEl.scrollWidth));
 
       // V27-13: v2.7.2 Undo Limit (10/30/50, Default 30) & History Panel, Window Zoom IPC & UI Font Size
@@ -549,7 +564,7 @@ const MS = (window.MS = window.MS || {});
         MS.App.runSearch("");
 
         assert("v272_undo_limit_window_zoom_and_ui_font_size",
-          defaultLimIs30 && cap30Ok && pill30Txt.indexOf("(30/30)") > 0 &&
+          defaultLimIs30 && cap30Ok && pill30Txt === "30/30" &&
           histModalRows30 === 30 && multiUndoOk && trim10Ok && cap50Ok && histModalRows50 === 50 &&
           zoomIpcOk && fs16Var === "16px" && delta16Var === "2px" && fs16NoOverflow &&
           fs12Var === "12px" && fsRevertVar === "14px" && searchUndoHit && searchZoomHit && searchFontHit,
@@ -558,7 +573,7 @@ const MS = (window.MS = window.MS || {});
           ", cap50=" + cap50Ok + ", rows50=" + histModalRows50 + ", zoomOk=" + zoomIpcOk +
           ", fs16=" + fs16Var + ", ov16=" + fs16NoOverflow + ", fs12=" + fs12Var + ", rev=" + fsRevertVar +
           ", srch=" + searchUndoHit + "/" + searchZoomHit + "/" + searchFontHit);
-      } finally {
+    } finally {
         MS.Modals.closeModal();
         MS.App.state.settings = origV272Settings;
         MS.App.applySettingsToDom();
@@ -665,6 +680,67 @@ const MS = (window.MS = window.MS || {});
         "modalNoLeak=" + modalTabNoLeak + ", visioPreview=" + visioBtnPreviewOk +
         ", splitW=(" + Math.round(mainR.width) + "," + Math.round(cmpR.width) + "), catHidden=" + catBtnsOk +
         ", outlineSearch=" + outlineSearchVisible);
+      // V29-1: Liquid Glass Canvas-First UI, Document Library, Pure-White Toggle, Root Pear Toggle, Hardware Degradation & Panel-Deducted 50/50 Split
+      MS.App.state.inspectorOpen = true;
+      MS.App.toggleComparePane(true);
+      await nextRaf();
+      const mainR2 = document.getElementById("canvas-stage").getBoundingClientRect();
+      const cmpR2 = document.getElementById("compare-pane").getBoundingClientRect();
+      const splitPanelDeductOk = mainR2.width > 160 && cmpR2.width > 160 && Math.abs(mainR2.width - cmpR2.width) <= 6;
+      MS.App.toggleComparePane(false);
+      MS.App.state.inspectorOpen = false;
+      MS.App.renderAll({ skipHostState: true });
+
+      const lgDoc = MS.App.getActiveDoc();
+      lgDoc.pureWhiteCanvas = true;
+      MS.App.renderCanvas({ skipHostState: true });
+      const pureWhiteOk = document.getElementById("canvas-stage").classList.contains("pure-white-canvas");
+      lgDoc.pureWhiteCanvas = false;
+      MS.App.renderCanvas({ skipHostState: true });
+
+      MS.App.state.scheduler.effectiveDegraded = true;
+      MS.App.renderCanvas({ skipHostState: true });
+      const degradedClassOk = document.body.classList.contains("perf-degraded");
+      MS.App.state.scheduler.effectiveDegraded = false;
+      MS.App.renderCanvas({ skipHostState: true });
+
+      MS.App.openDocumentLibrary("templates");
+      await nextRaf();
+      const libOpenOk = document.getElementById("doc-library-overlay").classList.contains("open");
+      const libCardCount = document.querySelectorAll("#lib-grid .lib-card").length;
+      const libSvgCount = document.querySelectorAll("#lib-grid .lib-card-thumb svg").length;
+      MS.App.closeDocumentLibrary();
+      assert("v29_liquid_glass_ui_and_doc_library",
+        splitPanelDeductOk && pureWhiteOk && degradedClassOk && libOpenOk && libCardCount >= 11 && libSvgCount >= 11,
+        "splitDeduct=" + splitPanelDeductOk + ", pureW=" + pureWhiteOk + ", deg=" + degradedClassOk +
+        ", libOpen=" + libOpenOk + ", cards=" + libCardCount + ", svgs=" + libSvgCount);
+
+      // V30-1: Built-in Auto-Updater IPC & Modal Flow
+      const mockRel = {
+        tag_name: "v99.0.0",
+        name: "PearMind v99.0.0",
+        body: "Mock release notes for v3.0 updater test",
+        html_url: "https://github.com/Pearx1n/PearMind/releases/tag/v99.0.0",
+        assets: [
+          { name: "PearMind-Win11-Setup-v99.0.0-x64.exe", browser_download_url: "https://github.com/Pearx1n/PearMind/releases/download/v99.0.0/PearMind-Win11-Setup-v99.0.0-x64.exe", size: 3000000 },
+          { name: "PearMind-Win11-Portable-v99.0.0-x64.exe", browser_download_url: "https://github.com/Pearx1n/PearMind/releases/download/v99.0.0/PearMind-Win11-Portable-v99.0.0-x64.exe", size: 5500000 },
+          { name: "PearMind-macOS-v99.0.0-arm64.dmg", browser_download_url: "https://github.com/Pearx1n/PearMind/releases/download/v99.0.0/PearMind-macOS-v99.0.0-arm64.dmg", size: 4200000 },
+          { name: "PearMind-macOS-v99.0.0-x64.dmg", browser_download_url: "https://github.com/Pearx1n/PearMind/releases/download/v99.0.0/PearMind-macOS-v99.0.0-x64.dmg", size: 4150000 }
+        ]
+      };
+      const updRes = await MS.Host.request("update.check", { mockRelease: mockRel });
+      let updModalOk = false;
+      if (updRes && MS.Updater && MS.Updater.openUpdateModal) {
+        await MS.Updater.openUpdateModal(updRes);
+        await nextRaf();
+        const mBodyTxt = (document.getElementById("modal-body") && document.getElementById("modal-body").textContent) || "";
+        updModalOk = document.getElementById("modal-backdrop").classList.contains("open") &&
+          mBodyTxt.indexOf("99.0.0") >= 0 && !!document.getElementById("upd-download-btn");
+        MS.Modals.closeModal();
+      }
+      assert("v30_updater_check_and_ui_flow",
+        !!(updRes && updRes.ok && updRes.hasUpdate === true && updRes.latestVersion === "99.0.0" && updRes.assetName && updRes.downloadUrl && updModalOk),
+        "ok=" + (updRes && updRes.ok) + ", hasUpd=" + (updRes && updRes.hasUpdate) + ", modal=" + updModalOk);
     } finally {
       for (const td of tempDirs) {
         try { await MS.Host.request("selftest.tempDir", { action: "cleanup", path: td }); } catch (_) {}

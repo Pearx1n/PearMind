@@ -1,8 +1,8 @@
 /* MindSpace for Windows 11 - 64 Built-in Color Schemes */
 const MS = (window.MS = window.MS || {});
 
-function p(id, name, category, isDark, bg, grid, rootFill, rootText, branchColors, nodeFill, nodeText, nodeBorder, assocColor) {
-    return {
+function p(id, name, category, isDark, bg, grid, rootFill, rootText, branchColors, nodeFill, nodeText, nodeBorder, assocColor, extra) {
+    return Object.assign({
       id: id,
       name: name,
       category: category,
@@ -16,12 +16,12 @@ function p(id, name, category, isDark, bg, grid, rootFill, rootText, branchColor
       nodeText: nodeText,
       nodeBorder: nodeBorder,
       assocColor: assocColor || branchColors[0]
-    };
+    }, extra || {});
   }
 
   const PALETTES = [
-    // 清新明亮 (19)
-    p("fresh-pear", "梨想清风", "清新明亮", false, "#F4FAF6", "#D8EADB", "#16A34A", "#FFFFFF", ["#16A34A", "#65A30D", "#15803D", "#0D9488", "#4D7C0F", "#64748B"], "#FFFFFF", "#163020", "#BBE7C6", "#16A34A"),
+    // 清新明亮 (19) — Default: PearMind · Liquid Glass
+    p("fresh-pear", "梨想 · 液态玻璃", "清新明亮", false, "#F8F9FB", "rgba(29,29,31,0.15)", "#FFFFFF", "#1D1D1F", ["#3987F9", "#9A60ED", "#13B480", "#F78C37", "#ED597B", "#35AECB"], "#FFFFFF", "#1D1D1F", "rgba(29,29,31,0.10)", "#007AFF", { isLiquidGlass: true }),
     p("azure-breeze", "晴空蔚蓝", "清新明亮", false, "#F8FAFC", "#E2E8F0", "#2563EB", "#FFFFFF", ["#2563EB", "#0EA5E9", "#10B981", "#8B5CF6", "#F59E0B", "#EC4899"], "#FFFFFF", "#0F172A", "#CBD5E1"),
     p("mint-spring", "薄荷新绿", "清新明亮", false, "#F4FBF8", "#D1FAE5", "#059669", "#FFFFFF", ["#059669", "#0D9488", "#3B82F6", "#84CC16", "#F59E0B", "#06B6D4"], "#FFFFFF", "#064E3B", "#A7F3D0"),
     p("sakura-mist", "樱花浅粉", "清新明亮", false, "#FFF8FA", "#FCE7F3", "#DB2777", "#FFFFFF", ["#DB2777", "#F43F5E", "#A855F7", "#F59E0B", "#0EA5E9", "#10B981"], "#FFFFFF", "#4C0519", "#FBCFE8"),

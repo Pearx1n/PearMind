@@ -546,8 +546,15 @@ export function openAiModal(doc, selectedNode, settings, handlers) {
 }
 
 export function openTemplatesModal(onSelect) {
-  const body = openModal("精选思维导图模板库", '<div class="template-grid" id="tpl-grid"></div>', [{ label: "取消" }]);
+  const body = openModal("选择导图模板", '<div class="template-grid" id="tpl-grid"></div>', [{ label: "取消" }], { wide: true });
   const grid = body.querySelector("#tpl-grid");
+  if (MS.DocLibrary && MS.DocLibrary.renderTemplateCards) {
+    MS.DocLibrary.renderTemplateCards(grid, (builtDoc) => {
+      closeModal();
+      if (onSelect) onSelect(builtDoc);
+    });
+    return;
+  }
   MS.Templates.forEach((tpl) => {
     const card = document.createElement("button");
     card.type = "button";

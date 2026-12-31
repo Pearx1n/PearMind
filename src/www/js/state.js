@@ -134,12 +134,14 @@ export const SHORTCUT_LABELS = {
 };
 
 export const PEAR_FRESH_SWATCHES = [
-  { name: "梨想深绿", value: "#163020" },
-  { name: "薄荷主绿", value: "#16A34A" },
-  { name: "鲜梨青柠", value: "#84CC16" },
-  { name: "浅薄荷青", value: "#86EFAC" },
-  { name: "冷静暖灰", value: "#64748B" },
-  { name: "纯净瓷白", value: "#FFFFFF" }
+  { name: "天空蓝", value: "#3987F9" },
+  { name: "薰衣草紫", value: "#9A60ED" },
+  { name: "薄荷绿", value: "#13B480" },
+  { name: "杏橙色", value: "#F78C37" },
+  { name: "玫瑰粉", value: "#ED597B" },
+  { name: "青蓝色", value: "#35AECB" },
+  { name: "石墨黑", value: "#1D1D1F" },
+  { name: "纯净白", value: "#FFFFFF" }
 ];
 
 export const DOPAMINE_FILL_SWATCHES = [
@@ -185,7 +187,8 @@ export const BORDER_COLOR_SWATCHES = [
 ];
 
 export const state = {
-  appVersion: "2.9.0",
+  appVersion: "3.0.0",
+  updateInfo: null,
   bootStartMs: performance.now(),
   bootElapsedMs: 0,
   docs: [],
@@ -207,8 +210,8 @@ export const state = {
   paletteCatFilter: "全部",
   focusMode: false,
   autoFollow: true,
-  showMinimap: true,
-  inspectorOpen: true,
+  showMinimap: false,
+  inspectorOpen: false,
   fileSidebarOpen: false,
   compareOpen: false,
   compareDocIdx: 0,
@@ -253,7 +256,7 @@ export const state = {
     defaultLayoutId: "classic-bezier",
     defaultPaletteId: "fresh-pear",
     defaultShowGrid: true,
-    defaultShowMinimap: true,
+    defaultShowMinimap: false,
     autoSaveEnabled: true,
     perfMode: "balanced",
     defaultToolMode: "select",
@@ -278,6 +281,11 @@ export const state = {
     customLayouts: [],
     customPalettes: [],
     pinnedFolders: [],
+    favoriteFiles: [],
+    fileTags: {},
+    autoCheckUpdates: true,
+    skippedUpdateVersion: "",
+    lastUpdateCheckTs: 0,
     shortcuts: Object.assign({}, DEFAULT_SHORTCUTS)
   }
 };
@@ -460,17 +468,22 @@ export function updateUndoStatusLabel() {
   const pill = el("undo-status-label");
   if (!pill) return;
   const limit = getUndoLimit();
-  if (entry && entry.undo.length) {
-    const top = entry.undo[entry.undo.length - 1];
+  const count = (entry && entry.undo && entry.undo.length) || 0;
+  if (count > 0) {
+    const top = entry.undo[count - 1];
     const lbl = (top && top.label) || "上一步修改";
-    pill.textContent = "可撤销：" + lbl + " (" + entry.undo.length + "/" + limit + ")";
-    pill.title = "点击查看最近 " + limit + " 步撤销历史（Ctrl+Z 撤销一步）";
+    pill.textContent = count + "/" + limit;
+    pill.title = "可撤销：" + lbl + "（共 " + count + "/" + limit + " 步，点击查看历史）";
     pill.classList.add("has-undo");
   } else {
-    pill.textContent = "可撤销：无 (0/" + limit + ")";
-    pill.title = "撤销历史记录（当前上限 " + limit + " 步，点击查看）";
+    pill.textContent = "0/" + limit;
+    pill.title = "撤销历史记录（上限 " + limit + " 步，点击查看）";
     pill.classList.remove("has-undo");
   }
+  const btnUndo = el("btn-undo");
+  const btnRedo = el("btn-redo");
+  if (btnUndo) btnUndo.disabled = count === 0;
+  if (btnRedo) btnRedo.disabled = !(entry && entry.redo && entry.redo.length > 0);
 }
 
 export function scheduleAutoSave(targetEntry) {
@@ -652,11 +665,13 @@ export function applyUiFontVars(sz) {
 
 export function applySettingsToDom() {
   const s = state.settings || {};
-  document.body.classList.toggle("ui-comfortable", s.uiDensity === "comfortable");
-  document.body.classList.toggle("reduce-motion", s.animationsEnabled === false);
-  document.body.classList.remove("anim-fast", "anim-relaxed");
-  if (s.animationSpeed === "fast") document.body.classList.add("anim-fast");
-  else if (s.animationSpeed === "relaxed") document.body.classList.add("anim-relaxed");
+  if (document.body && document.body.classList) {
+    document.body.classList.toggle("ui-comfortable", s.uiDensity === "comfortable");
+    document.body.classList.toggle("reduce-motion", s.animationsEnabled === false);
+    document.body.classList.remove("anim-fast", "anim-relaxed");
+    if (s.animationSpeed === "fast") document.body.classList.add("anim-fast");
+    else if (s.animationSpeed === "relaxed") document.body.classList.add("anim-relaxed");
+  }
   applyUiFontVars(s.uiFontSize);
 }
 
