@@ -18,6 +18,18 @@ import {
 
 const MS = (window.MS = window.MS || {});
 
+function updateDockAvoidance(editing, bottomY) {
+  const dock = el("bottom-dock");
+  const stage = el("canvas-stage");
+  if (!dock) return;
+  if (!editing || !stage) {
+    dock.classList.remove("is-avoiding");
+    return;
+  }
+  const sh = stage.clientHeight || window.innerHeight || 720;
+  dock.classList.toggle("is-avoiding", bottomY > sh - 108);
+}
+
 export function commitInlineEdit() {
   if (!state.editingNodeId) return;
   const doc = activeDoc();
@@ -26,6 +38,7 @@ export function commitInlineEdit() {
   const nid = state.editingNodeId;
   state.editingNodeId = null;
   if (shell) shell.style.display = "none";
+  updateDockAvoidance(false);
   if (!doc || !inp) return;
   const newText = (MS.Sanitize ? MS.Sanitize.stripTags(inp.value) : inp.value).trim();
   const found = findNodeInDoc(doc, nid);
@@ -41,6 +54,7 @@ export function cancelInlineEdit() {
   state.editingNodeId = null;
   const shell = el("inline-editor-shell");
   if (shell) shell.style.display = "none";
+  updateDockAvoidance(false);
   renderCanvas({ skipHostState: true });
 }
 
@@ -70,10 +84,15 @@ export function beginInlineEdit(nodeId, selectAllText) {
   const h = Math.max(32, info.h * state.zoom);
   const left = state.panX + info.x * state.zoom;
   const top = state.panY + info.y * state.zoom;
-  const rawFill = st.fill || (info.depth === 0 ? pal.rootFill : pal.nodeFill);
-  const fillCol = String(rawFill || "#FFFFFF").indexOf("linear-gradient") >= 0 ? rawFill : (rawFill === "transparent" ? "#FFFFFF" : rawFill);
-  const txtCol = st.textColor || (info.depth === 0 ? pal.rootText : pal.nodeText) || "#163020";
+  const uiDark = !!(document.body && document.body.classList && document.body.classList.contains("theme-dark"));
+  const isLiquid = !!(pal && pal.isLiquidGlass);
+  const rawFill = st.fill || (isLiquid ? (uiDark ? "#2C2C2E" : "#FFFFFF") : (info.depth === 0 ? pal.rootFill : pal.nodeFill));
+  const fillCol = String(rawFill || "#FFFFFF").indexOf("linear-gradient") >= 0 ? rawFill : (rawFill === "transparent" ? (uiDark ? "#2C2C2E" : "#FFFFFF") : rawFill);
+  const txtCol = st.textColor || (isLiquid ? (uiDark ? "#F5F5F7" : "#1D1D1F") : (info.depth === 0 ? pal.rootText : pal.nodeText)) || "#1D1D1F";
   const fontSize = Math.max(11, Math.min(38, (info.m ? info.m.fontSize : 14) * state.zoom));
+  const radius = isLiquid && !st.shape
+    ? (info.depth === 0 ? "24px" : (info.depth === 1 ? "14px" : "10px"))
+    : (info.shape === "pill" ? "999px" : (info.shape === "sharp" ? "4px" : "12px"));
 
   shell.style.display = "flex";
   shell.style.left = left.toFixed(1) + "px";
@@ -82,10 +101,11 @@ export function beginInlineEdit(nodeId, selectAllText) {
   shell.style.minHeight = h.toFixed(1) + "px";
   shell.style.height = "auto";
   shell.style.background = fillCol;
-  shell.style.borderRadius = info.shape === "pill" ? "999px" : (info.shape === "sharp" ? "4px" : "12px");
+  shell.style.borderRadius = radius;
   shell.style.borderColor = "var(--ms-accent)";
   shell._centerY = top + h / 2;
   shell._baseH = h;
+  updateDockAvoidance(true, top + h);
 
   inp.style.color = txtCol;
   inp.style.fontSize = fontSize.toFixed(1) + "px";
@@ -176,14 +196,14 @@ function drawSnapGuides(layout, movingId, curX, curY, curW, curH) {
       const l = document.createElementNS("http://www.w3.org/2000/svg", "line");
       l.setAttribute("x1", cx); l.setAttribute("y1", Math.min(curY, o.y) - 24);
       l.setAttribute("x2", cx); l.setAttribute("y2", Math.max(curY + curH, o.y + o.h) + 24);
-      l.setAttribute("stroke", "#16A34A"); l.setAttribute("stroke-width", "1.2"); l.setAttribute("stroke-dasharray", "4 3");
+      l.setAttribute("stroke", "#007AFF"); l.setAttribute("stroke-width", "1.2"); l.setAttribute("stroke-dasharray", "4 3");
       gl.appendChild(l); break;
     }
     if (Math.abs(o.y + o.h / 2 - cy) < 6) {
       const l = document.createElementNS("http://www.w3.org/2000/svg", "line");
       l.setAttribute("x1", Math.min(curX, o.x) - 24); l.setAttribute("y1", cy);
       l.setAttribute("x2", Math.max(curX + curW, o.x + o.w) + 24); l.setAttribute("y2", cy);
-      l.setAttribute("stroke", "#16A34A"); l.setAttribute("stroke-width", "1.2"); l.setAttribute("stroke-dasharray", "4 3");
+      l.setAttribute("stroke", "#007AFF"); l.setAttribute("stroke-width", "1.2"); l.setAttribute("stroke-dasharray", "4 3");
       gl.appendChild(l); break;
     }
   }
@@ -554,7 +574,9 @@ function normalizeShortcutEvent(e) {
 
 function isModalOpen() {
   const mb = el("modal-backdrop");
-  return !!(mb && mb.classList.contains("open"));
+  if (mb && mb.classList.contains("open")) return true;
+  const lib = el("doc-library-overlay");
+  return !!(lib && lib.classList.contains("open"));
 }
 
 function navigateDirection(dir) {

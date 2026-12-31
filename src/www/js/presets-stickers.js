@@ -208,7 +208,6 @@ function badge(id, name, cat, text, bg, fg) {
       desc: "展示混合分支结构、任务进度、公式、关联线、概括与贴纸的完整示例。",
       build: function () {
         const root = makeNode("root", "PearMind 思维导图", {
-          stickers: ["pear"],
           children: [
             makeNode("n-layout", "独立布局与混合结构", {
               stickers: ["layers"],
@@ -255,7 +254,7 @@ function badge(id, name, cat, text, bg, fg) {
           showGrid: true,
           root: root,
           associations: [
-            { id: "assoc-1", fromId: "n-l1", toId: "n-r2", label: "自由组合", c1: { dx: 0, dy: -55 }, c2: { dx: 0, dy: -55 } }
+            { id: "assoc-1", fromId: "n-l1", toId: "n-r1", label: "自由组合", c1: { dx: 0, dy: -88 }, c2: { dx: 0, dy: -88 } }
           ],
           summaries: [
             { id: "sum-1", parentId: "n-layout", startIdx: 0, endIdx: 2, style: "curly", summaryNode: makeNode("sum-n-1", "核心设计哲学") }

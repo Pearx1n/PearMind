@@ -18,9 +18,10 @@ import {
   isWebViewHost, el, Host, DEFAULT_SHORTCUTS, SHORTCUT_LABELS, state, hooks,
   activeEntry, activeDoc, cloneDoc, showToast, findNodeAndParent, findNodeInDoc,
   invalidateDocIndex, updateUndoStatusLabel, getUndoLimit, trimUndoStacks, undoSteps, undo, redo,
-  setSelection, setToolMode, applyUiFontVars, applySettingsToDom,
+  setSelection, setToolMode, applyUiFontVars, applySettingsToDom, resolveUiDark,
   persistSettings, createBlankDoc, recordUndo
 } from "./state.js";
+import { svgIcon } from "./icons-svg.js";
 import {
   ensureEntryMeta, getEntryDisplayName, normalizeFilePathKey,
   syncHostWindowState, buildLocalStatePayload, handleAppCloseRequest,
@@ -34,7 +35,7 @@ import {
 } from "./modals-core.js";
 import { openFirstLaunchModal, openStartupChoiceModal, openSettingsModal, openContactModal, openUndoHistoryModal } from "./modals-settings.js";
 import { clearRenderCache, renderCanvas, fitToView, panToNode, ensureNodeInSafeViewport } from "./renderer.js";
-import { hideFloatingBar, updateFloatingBar, showFloatingBarForSelection } from "./floating-bar.js";
+import { hideFloatingBar, updateFloatingBar, showFloatingBarForSelection, openDockPalettePopover } from "./floating-bar.js";
 import { setFileSidebarHandlers, refreshFileSidebar, toggleFileSidebar } from "./file-sidebar.js";
 import { openCommandPasteModal } from "./command-paste.js";
 import {
@@ -64,9 +65,27 @@ function makeStarterSampleDoc() {
 
 const restoreEntryView = (entry) => restoreViewportFromEntry(entry, setSelection);
 
+export function syncTopNavTitle() {
+  const entry = activeEntry();
+  const titleEl = el("active-doc-title");
+  const dotEl = el("active-doc-dirty-dot");
+  if (titleEl) titleEl.textContent = getEntryDisplayName(entry);
+  if (dotEl) dotEl.classList.toggle("show", !!(entry && entry.dirty));
+  const themeBtn = el("btn-theme-toggle");
+  if (themeBtn) {
+    const doc = activeDoc();
+    const pal = doc ? MS.PalettePresets.getById(doc.paletteId, state.settings.customPalettes) : null;
+    const isDark = resolveUiDark(pal);
+    themeBtn.innerHTML = svgIcon(isDark ? "sun" : "moon", 16);
+    themeBtn.title = isDark ? "切换为浅色外观" : "切换为深色外观";
+  }
+}
+
 export function renderTabs() {
+  syncTopNavTitle();
   const wrap = el("doc-tabs");
   if (!wrap) return;
+  wrap.classList.toggle("has-multi", state.docs.length > 1);
   wrap.innerHTML = "";
   state.docs.forEach((entry, idx) => {
     ensureEntryMeta(entry);
@@ -80,18 +99,12 @@ export function renderTabs() {
     }
     const titleSpan = document.createElement("span");
     titleSpan.className = "doc-tab-title";
-    titleSpan.textContent = getEntryDisplayName(entry) + (entry.dirty ? " *" : "");
+    titleSpan.textContent = getEntryDisplayName(entry);
     tab.appendChild(titleSpan);
-    if (!entry.path) {
-      const badge = document.createElement("span");
-      badge.className = "doc-tab-unsaved";
-      badge.textContent = entry.importedFormat ? "导入副本" : "未保存";
-      tab.appendChild(badge);
-    }
     if (state.docs.length > 1) {
       const cls = document.createElement("span");
       cls.className = "doc-tab-close";
-      cls.textContent = "✕";
+      cls.textContent = "×";
       cls.onclick = (e) => { e.stopPropagation(); closeDocTab(idx); };
       tab.appendChild(cls);
     }
@@ -257,17 +270,24 @@ export function renderAll(opts) {
     op.classList.toggle("full", state.viewMode === "outline");
   }
   if (stg) stg.style.display = state.viewMode === "outline" ? "none" : "";
+  const ws = el("main-workspace");
+  if (ws) {
+    ws.classList.toggle("has-left-panel", !!state.fileSidebarOpen);
+    ws.classList.toggle("has-right-panel", !!state.inspectorOpen);
+  }
   if (ins) ins.classList.toggle("collapsed", !state.inspectorOpen);
   if (el("focus-banner")) el("focus-banner").classList.toggle("open", !!state.focusMode);
-  if (el("mode-mind")) el("mode-mind").classList.toggle("active", state.viewMode === "mind");
-  if (el("mode-split")) el("mode-split").classList.toggle("active", state.viewMode === "split");
-  if (el("mode-outline")) el("mode-outline").classList.toggle("active", state.viewMode === "outline");
+  if (el("mode-mind")) { el("mode-mind").classList.toggle("active", state.viewMode === "mind"); el("mode-mind").setAttribute("aria-selected", String(state.viewMode === "mind")); }
+  if (el("mode-split")) { el("mode-split").classList.toggle("active", state.viewMode === "split"); el("mode-split").setAttribute("aria-selected", String(state.viewMode === "split")); }
+  if (el("mode-outline")) { el("mode-outline").classList.toggle("active", state.viewMode === "outline"); el("mode-outline").setAttribute("aria-selected", String(state.viewMode === "outline")); }
   if (el("btn-focus")) el("btn-focus").classList.toggle("active", !!state.focusMode);
   if (el("btn-follow")) el("btn-follow").classList.toggle("active", state.settings.safeViewportFollow !== false);
   if (el("btn-toggle-inspector")) el("btn-toggle-inspector").classList.toggle("active", !!state.inspectorOpen);
+  if (el("btn-toggle-sidebar")) el("btn-toggle-sidebar").classList.toggle("active", !!state.fileSidebarOpen);
   if (el("btn-ai")) el("btn-ai").style.display = state.settings.aiEnabled === false ? "none" : "";
 
   renderCanvas(opts);
+  syncTopNavTitle();
   updateFloatingBar();
   if (!(opts && opts.skipTabs)) renderTabs();
   renderOutlinePane();
@@ -400,6 +420,33 @@ function setupToolbarAndButtons() {
   bind("btn-search-next", () => jumpSearch(state.searchIdx < 0 ? 0 : state.searchIdx + 1));
   bind("btn-compare", () => toggleComparePane());
   bind("btn-toggle-inspector", () => { state.inspectorOpen = !state.inspectorOpen; renderAll(); });
+  bind("btn-theme-toggle", () => {
+    const doc = activeDoc();
+    const pal = doc ? MS.PalettePresets.getById(doc.paletteId, state.settings.customPalettes) : null;
+    const nextDark = !resolveUiDark(pal);
+    state.settings.uiThemeMode = nextDark ? "dark" : "light";
+    persistSettings();
+    renderAll();
+  });
+  bind("btn-minimap-toggle", () => {
+    state.showMinimap = !state.showMinimap;
+    const doc = activeDoc();
+    if (doc) doc.showMinimap = state.showMinimap;
+    state.settings.defaultShowMinimap = state.showMinimap;
+    persistSettings();
+    renderAll({ skipInspector: true, skipTabs: true });
+  });
+  bind("dock-btn-edit", () => beginInlineEdit(state.selectedId, false));
+  bind("dock-btn-palette", (e) => {
+    if (e && e.stopPropagation) e.stopPropagation();
+    openDockPalettePopover(el("dock-btn-palette"));
+  });
+  bind("btn-more-settings", () => openSettingsModalTo("general"));
+  bind("btn-open-library", () => {
+    if (MS.DocLibrary && MS.DocLibrary.open) MS.DocLibrary.open();
+    else openTemplatesModal((builtDoc) => openDocInTab(builtDoc, null));
+  });
+  bind("zoom-label", () => { state.zoom = 1; renderCanvas({ skipHostState: true }); updateFloatingBar(); });
   bind("btn-templates", () => openTemplatesModal((builtDoc) => openDocInTab(builtDoc, null)));
   bind("btn-recent", () => openRecentModal(state.recentFiles, (p) => openDocumentByPath(p)));
   bind("btn-shortcuts-help", () => openShortcutsModal(state.settings.shortcuts, SHORTCUT_LABELS));
@@ -581,12 +628,7 @@ async function boot() {
   });
   setupHostEvents();
 
-  if (typeof document.querySelector === "function") {
-    const lTab = document.querySelector('[data-insp="layout"]');
-    const pTab = document.querySelector('[data-insp="palette"]');
-    if (lTab && MS.LayoutPresets && MS.LayoutPresets.list) lTab.textContent = "布局 (" + MS.LayoutPresets.list.length + ")";
-    if (pTab && MS.PalettePresets && MS.PalettePresets.list) pTab.textContent = "配色 (" + MS.PalettePresets.list.length + ")";
-  }
+  // Keynote 3-tab Inspector labels stay clean & concise (样式 / 文本 / 布局)
 
   let ready = { appVersion: "2.9.0", settings: {}, recentFiles: [], hasStateFile: false, localState: {}, systemDark: false };
   try { ready = await Host.request("app.ready"); } catch (_) {}

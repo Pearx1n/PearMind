@@ -351,15 +351,16 @@ function H() { return MS.LayoutHelpers; }
         }
       }
     } else {
-      // Smooth cubic bezier (also used for tapered)
+      // Smooth organic cubic bezier with natural MindNode curvature
       if (st === "org-down" || st === "org-up") {
         const cy = (y1 + y2) / 2;
         d = "M " + x1 + " " + y1 + " C " + x1 + " " + cy + ", " + x2 + " " + cy + ", " + x2 + " " + y2;
       } else if (st === "tree-right" || st === "tree-left") {
         d = "M " + x1 + " " + y1 + " C " + x1 + " " + y2 + ", " + x1 + " " + y2 + ", " + x2 + " " + y2;
       } else {
-        const cx = (x1 + x2) / 2;
-        d = "M " + x1 + " " + y1 + " C " + cx + " " + y1 + ", " + cx + " " + y2 + ", " + x2 + " " + y2;
+        const cx1 = x1 + (x2 - x1) * 0.46;
+        const cx2 = x1 + (x2 - x1) * 0.54;
+        d = "M " + x1 + " " + y1 + " C " + cx1 + " " + y1 + ", " + cx2 + " " + y2 + ", " + x2 + " " + y2;
       }
     }
 
@@ -374,7 +375,7 @@ function H() { return MS.LayoutHelpers; }
         " C " + cx + " " + (y2 + endHalf) + ", " + cx + " " + (y1 + startHalf) + ", " + x1 + " " + (y1 + startHalf) + " Z";
     }
 
-    const strokeW = Math.max(1.5, 3.2 - parentInfo.depth * 0.45);
+    const strokeW = parentInfo.depth === 0 ? 3.4 : (parentInfo.depth === 1 ? 2.3 : Math.max(1.2, 1.7 - (parentInfo.depth - 2) * 0.2));
     return {
       parentId: parentInfo.id,
       childId: childInfo.id,
@@ -447,8 +448,9 @@ function H() { return MS.LayoutHelpers; }
     if (H().beginLayoutMeasurePass) H().beginLayoutMeasurePass();
     try {
     const baseLayout = MS.LayoutPresets.getById(doc.layoutId, customLayouts);
-    const globalCfg = Object.assign({}, baseLayout, doc.layoutOverrides || {});
     const palette = MS.PalettePresets.getById(doc.paletteId, customPalettes);
+    const showRootIcon = doc.showRootIcon !== undefined ? !!doc.showRootIcon : !!(palette && palette.isLiquidGlass);
+    const globalCfg = Object.assign({}, baseLayout, doc.layoutOverrides || {}, { _showRootIcon: showRootIcon });
     const docDefaultFont = doc.defaultFontFamily || (MS.App && MS.App.state && MS.App.state.settings && MS.App.state.settings.defaultFontFamily) || "";
     const root = doc.root;
     const nodeMap = {};

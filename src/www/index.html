@@ -6,6 +6,7 @@
   <title>PearMind</title>
   <link rel="stylesheet" href="css/tokens.css" />
   <link rel="stylesheet" href="css/styles.css" />
+  <link rel="stylesheet" href="css/liquid-glass.css" />
   <script>
     if (location.search.indexOf("selftest=1") >= 0) {
       window.addEventListener("error", function (ev) {
@@ -23,7 +24,8 @@
   <div class="boot-skeleton" id="boot-skeleton" aria-hidden="true">
     <div class="boot-sk-bar">
       <div class="boot-sk-pill"></div>
-      <div class="boot-sk-pill" style="width:84px;"></div>
+      <div class="boot-sk-pill" style="width:168px;"></div>
+      <div class="boot-sk-pill" style="width:108px;"></div>
     </div>
     <div class="boot-sk-body">
       <div class="boot-sk-node"></div>
@@ -31,150 +33,95 @@
   </div>
 
   <div class="app-shell">
-    <!-- Top Document Tabs & Quick Menu -->
-    <header class="tabbar">
-      <div class="brand-pill" id="brand-btn" title="PearMind · 点击关于与联系我">
-        <img id="brand-logo-img" src="icon.png" alt="PearMind" onerror="this.style.display='none'" />
-        <span id="brand-name-text">PearMind</span>
+    <!-- Minimal Canvas-Blended Liquid Glass Top Navigation Bar (60px) -->
+    <header class="lg-topbar" id="main-toolbar">
+      <div class="lg-nav-left">
+        <div class="lg-capsule">
+          <button type="button" class="lg-nav-btn is-icon-only" id="btn-toggle-sidebar" title="显示 / 收起左侧文件栏" aria-label="显示或收起左侧文件栏">
+            <svg class="pm-svg-ico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><line x1="9" y1="4" x2="9" y2="20"/></svg>
+          </button>
+          <span class="lg-capsule-sep" aria-hidden="true"></span>
+          <button type="button" class="lg-doc-trigger" id="doc-menu-trigger" title="文档菜单与文稿库" aria-haspopup="menu" aria-expanded="false">
+            <span id="nav-brand-pear" class="pm-brand-pear-slot" style="display:inline-flex;align-items:center;flex-shrink:0;">
+              <svg viewBox="0 0 32 32" width="20" height="20" class="pm-brand-pear-svg" aria-hidden="true">
+                <defs>
+                  <radialGradient id="nav-pear-body" cx="38%" cy="30%" r="72%">
+                    <stop offset="0%" stop-color="#D4FA72"/><stop offset="44%" stop-color="#7AD82E"/><stop offset="82%" stop-color="#4DB215"/><stop offset="100%" stop-color="#358B0B"/>
+                  </radialGradient>
+                  <linearGradient id="nav-pear-leaf" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stop-color="#A6F25E"/><stop offset="100%" stop-color="#2E9622"/>
+                  </linearGradient>
+                  <radialGradient id="nav-pear-gloss" cx="35%" cy="25%" r="60%">
+                    <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.72"/><stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+                  </radialGradient>
+                </defs>
+                <path d="M16.2 8.4 C16.8 5.2 18.8 3.6 20.4 3.4" fill="none" stroke="#7A5230" stroke-width="2" stroke-linecap="round"/>
+                <path d="M16.8 7.5 C19.5 4.2 24.4 4.2 25.4 7.6 C22.5 9.8 18.6 9.5 16.8 7.5 Z" fill="url(#nav-pear-leaf)"/>
+                <path d="M15.8 8.3 C12.4 8.3 10.6 11.4 9.7 14.3 C8.4 17.8 6.5 19.6 6.8 23.2 C7.2 27.6 11.3 29.8 16.1 29.8 C20.9 29.8 25.0 27.4 25.3 22.9 C25.6 19.2 23.5 17.4 22.1 14.0 C21.0 11.1 19.1 8.3 15.8 8.3 Z" fill="url(#nav-pear-body)" stroke="rgba(45,115,10,0.22)" stroke-width="0.6"/>
+                <ellipse cx="12.6" cy="18.2" rx="3.4" ry="5.6" transform="rotate(-14 12.6 18.2)" fill="url(#nav-pear-gloss)"/>
+                <circle cx="11.8" cy="14.2" r="1.15" fill="#FFFFFF" opacity="0.72"/>
+              </svg>
+            </span>
+            <span class="lg-doc-title-text" id="active-doc-title">中心主题</span>
+            <span class="lg-dirty-dot" id="active-doc-dirty-dot" title="有未保存更改"></span>
+            <svg class="pm-svg-ico" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" style="opacity:0.6;flex-shrink:0;"><polyline points="6 9 12 15 18 9"/></svg>
+          </button>
+          <span class="brand-pill-sr" id="brand-name-text">PearMind</span>
+        </div>
+        <div class="doc-tabs" id="doc-tabs" aria-label="已打开文档"></div>
       </div>
-      <button class="icon-btn-sm" id="btn-toggle-sidebar" title="显示 / 收起本地文件管理器">
-        <svg class="pm-svg-ico" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/></svg>
-        <span class="btn-label">文件栏</span>
-      </button>
-      <div class="doc-tabs" id="doc-tabs"></div>
-      <span class="undo-status-pill" id="undo-status-label" title="点击查看最近撤销历史（Ctrl+Z 撤销一步）">可撤销：无</span>
-      <button class="icon-btn-sm" id="btn-new-doc" title="新建空白导图 (Ctrl+N)">
-        <svg class="pm-svg-ico" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-        <span class="btn-label">新建</span>
-      </button>
-      <button class="icon-btn-sm" id="btn-cmd-paste" title="粘贴思维导图大纲命令并一键生图 (Ctrl+Shift+V)">
-        <svg class="pm-svg-ico" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
-        <span class="btn-label">命令建图</span>
-      </button>
-      <button class="icon-btn-sm tabbar-secondary-btn" id="btn-templates" title="从内置模板创建">
-        <svg class="pm-svg-ico" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
-        <span class="btn-label">模板库</span>
-      </button>
-      <button class="icon-btn-sm tabbar-secondary-btn" id="btn-recent" title="最近打开的导图">
-        <svg class="pm-svg-ico" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>
-        <span class="btn-label">最近</span>
-      </button>
-      <button class="icon-btn-sm tabbar-secondary-btn" id="btn-shortcuts-help" title="查看快捷键一览 (Ctrl+/)">
-        <svg class="pm-svg-ico" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><line x1="6" y1="10" x2="6.01" y2="10"/><line x1="10" y1="10" x2="10.01" y2="10"/><line x1="14" y1="10" x2="14.01" y2="10"/><line x1="18" y1="10" x2="18.01" y2="10"/><line x1="7" y1="14" x2="17" y2="14"/></svg>
-        <span class="btn-label">快捷键</span>
-      </button>
-      <button class="icon-btn-sm tabbar-secondary-btn" id="btn-contact" title="联系作者与反馈想法 (pearmind@icloud.com)">
-        <svg class="pm-svg-ico" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><polyline points="3 7 12 13 21 7"/></svg>
-        <span class="btn-label">联系我</span>
-      </button>
-      <button class="icon-btn-sm tabbar-settings-btn" id="btn-settings" title="偏好设置与性能调度">
-        <svg class="pm-svg-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-        <span class="btn-label">设置</span>
-      </button>
+
+      <div class="lg-nav-center">
+        <div class="lg-segmented" role="tablist" aria-label="视图模式">
+          <button type="button" id="mode-mind" class="active" role="tab" aria-selected="true" title="思维导图画布">
+            <svg class="pm-svg-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2.75"/><circle cx="4.5" cy="7" r="1.75"/><circle cx="4.5" cy="17" r="1.75"/><circle cx="19.5" cy="7" r="1.75"/><circle cx="19.5" cy="17" r="1.75"/><path d="M9.6 10.8C7.8 9.8 7.5 7.7 6.2 7.3M9.6 13.2C7.8 14.2 7.5 16.3 6.2 16.7M14.4 10.8C16.2 9.8 16.5 7.7 17.8 7.3M14.4 13.2C16.2 14.2 16.5 16.3 17.8 16.7"/></svg>
+            <span class="seg-label">导图</span>
+          </button>
+          <button type="button" id="mode-outline" role="tab" aria-selected="false" title="层级大纲视图">
+            <svg class="pm-svg-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="20" y2="6"/><line x1="11" y1="12" x2="20" y2="12"/><line x1="11" y1="18" x2="20" y2="18"/><circle cx="4.5" cy="6" r="1" fill="currentColor"/><circle cx="7.5" cy="12" r="1" fill="currentColor"/><circle cx="7.5" cy="18" r="1" fill="currentColor"/></svg>
+            <span class="seg-label">大纲</span>
+          </button>
+          <button type="button" id="mode-split" role="tab" aria-selected="false" title="大纲与导图分屏联动">
+            <svg class="pm-svg-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><line x1="12" y1="4" x2="12" y2="20"/><line x1="6" y1="9" x2="9" y2="9"/><line x1="6" y1="13" x2="9" y2="13"/></svg>
+            <span class="seg-label">分屏</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="lg-nav-right">
+        <div class="lg-capsule">
+          <button type="button" class="lg-nav-btn is-icon-only" id="btn-undo" title="撤销 (Ctrl+Z)" aria-label="撤销">
+            <svg class="pm-svg-ico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+          </button>
+          <button type="button" class="lg-nav-btn is-icon-only" id="btn-redo" title="重做 (Ctrl+Y)" aria-label="重做">
+            <svg class="pm-svg-ico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg>
+          </button>
+          <span class="undo-status-pill" id="undo-status-label" title="查看撤销历史">0/30</span>
+        </div>
+
+        <div class="lg-capsule">
+          <button type="button" class="lg-nav-btn is-icon-only" id="btn-theme-toggle" title="切换浅色 / 深色外观" aria-label="切换浅色或深色模式">
+            <svg class="pm-svg-ico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z"/></svg>
+          </button>
+          <button type="button" class="lg-nav-btn is-icon-only" id="btn-toggle-inspector" title="格式检查器" aria-label="显示或收起右侧格式检查器">
+            <svg class="pm-svg-ico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M18.37 2.63 14 7l-1.59-1.59a2 2 0 0 0-2.82 0L8 7l9 9 1.59-1.59a2 2 0 0 0 0-2.82L17 10l4.37-4.37a2.12 2.12 0 1 0-3-3Z"/><path d="M9 8c-2 3-4 3.5-7 4l8 10c2-1 6-5 6-7"/></svg>
+          </button>
+        </div>
+
+        <div class="lg-capsule">
+          <button type="button" class="lg-nav-btn is-icon-only" id="btn-export" title="导出 Visio / PDF / PNG / SVG / Markdown" aria-label="导出导图">
+            <svg class="pm-svg-ico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><polyline points="8 7 12 3 16 7"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg>
+          </button>
+          <button type="button" class="lg-nav-btn is-icon-only" id="btn-top-more" title="更多操作" aria-label="更多操作" aria-haspopup="menu" aria-expanded="false">
+            <svg class="pm-svg-ico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="12" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><circle cx="18" cy="12" r="1.4" fill="currentColor"/></svg>
+          </button>
+        </div>
+      </div>
     </header>
 
-    <!-- Main Unified Responsive Toolbar -->
-    <nav class="toolbar" id="main-toolbar">
-      <div class="tb-group tb-collapsible" data-cat="file">
-        <button class="tb-btn tb-cat-btn" type="button" data-cat-toggle="file" title="展开文件菜单">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M3 7a2 2 0 012-2h5l2 2h7a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg>
-          <span>文件</span><i class="tb-caret">▾</i>
-        </button>
-        <div class="tb-group-items">
-          <button class="tb-btn" id="btn-open" title="打开 / 导入文件 (Ctrl+O)">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M3 7a2 2 0 012-2h5l2 2h7a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg>
-            <span>打开</span>
-          </button>
-          <button class="tb-btn" id="btn-save" title="保存 (Ctrl+S)">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M19 21H5a2 2 0 01-2-2V5a2 2 0 012-2h11l5 5v11a2 2 0 01-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
-            <span>保存</span>
-          </button>
-          <button class="tb-btn" id="btn-export" title="导出 Visio (.vsdx) / PDF / 图片 / Markdown / OPML">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-            <span>导出</span>
-          </button>
-          <button class="tb-btn" id="btn-visio-viewer" title="内置 Visio 查看器（打开 .vsdx/.vdx 或预览导图）">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="3" y="3" width="8" height="7" rx="1.5"/><rect x="13" y="14" width="8" height="7" rx="1.5"/><path d="M7 10v7h6"/></svg>
-            <span>Visio</span>
-          </button>
-        </div>
-      </div>
-
-      <div class="tb-group">
-        <button class="tb-btn" id="btn-undo" title="撤销 (Ctrl+Z)">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 010 11H11"/></svg>
-        </button>
-        <button class="tb-btn" id="btn-redo" title="重做 (Ctrl+Y)">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 000 11H13"/></svg>
-        </button>
-      </div>
-
-      <div class="tb-group tb-collapsible" data-cat="node">
-        <button class="tb-btn tb-cat-btn" type="button" data-cat-toggle="node" title="展开节点操作菜单">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="12" cy="12" r="4"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>
-          <span>节点</span><i class="tb-caret">▾</i>
-        </button>
-        <div class="tb-group-items">
-          <button class="tb-btn" id="btn-add-child" title="添加子节点 (Tab)">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="3" y="4" width="6" height="6" rx="1.5"/><rect x="15" y="14" width="6" height="6" rx="1.5"/><path d="M6 10v7h9"/></svg>
-            <span>子节点</span>
-          </button>
-          <button class="tb-btn" id="btn-add-sibling" title="添加同级节点 (Enter)">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="4" y="4" width="14" height="6" rx="1.5"/><rect x="4" y="14" width="14" height="6" rx="1.5"/></svg>
-            <span>同级</span>
-          </button>
-        </div>
-      </div>
-
-      <div class="tb-group tb-collapsible" data-cat="insert">
-        <button class="tb-btn tb-cat-btn" type="button" data-cat-toggle="insert" title="展开插入与标记菜单">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="3" y="3" width="18" height="18" rx="3"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
-          <span>插入</span><i class="tb-caret">▾</i>
-        </button>
-        <div class="tb-group-items tb-grid-menu">
-          <button class="tb-btn" id="btn-task" title="切换任务复选框">任务</button>
-          <button class="tb-btn" id="btn-note" title="编辑节点备注">备注</button>
-          <button class="tb-btn" id="btn-link" title="添加网页 / 本地 / 节点跳转链接">链接</button>
-          <button class="tb-btn" id="btn-image" title="插入本地图片">图片</button>
-          <button class="tb-btn" id="btn-draw" title="手绘涂鸦板">绘图</button>
-          <button class="tb-btn" id="btn-latex" title="插入 LaTeX 公式">公式</button>
-          <button class="tb-btn" id="btn-lead-icon" title="节点前置图标（默认关闭，支持统一风格图标库）">图标</button>
-          <button class="tb-btn" id="btn-sticker" title="贴纸库 (120+)">贴纸</button>
-          <button class="tb-btn" id="btn-assoc" title="添加跨节点关联线">关联线</button>
-          <button class="tb-btn" id="btn-summary" title="为同级分支添加概括">概括</button>
-        </div>
-      </div>
-
-      <div class="tb-group">
-        <div class="segmented" title="切换导图 / 分屏 / 大纲视图">
-          <button id="mode-mind" class="active">导图</button>
-          <button id="mode-split">分屏</button>
-          <button id="mode-outline">大纲</button>
-        </div>
-      </div>
-
-      <div class="tb-group tb-collapsible" data-cat="view">
-        <button class="tb-btn tb-cat-btn" type="button" data-cat-toggle="view" title="展开视图与 AI 工具菜单">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
-          <span>视图</span><i class="tb-caret">▾</i>
-        </button>
-        <div class="tb-group-items">
-          <button class="tb-btn ai-btn" id="btn-ai" title="AI 智能助手（可在设置中关闭）">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M12 3l1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6Z"/></svg>
-            <span>AI助手</span>
-          </button>
-          <button class="tb-btn" id="btn-focus" title="聚焦演示模式 (F)">聚焦</button>
-          <button class="tb-btn" id="btn-follow" title="自动跟随选中节点">跟随</button>
-          <button class="tb-btn" id="btn-search" title="全局搜索 (Ctrl+F)">搜索</button>
-          <button class="tb-btn" id="btn-compare" title="双图 50/50 并排对比与双向编辑">对照</button>
-        </div>
-      </div>
-
-      <button class="tb-btn active" id="btn-toggle-inspector" title="显示 / 隐藏右侧格式面板">格式面板</button>
-    </nav>
-
-    <!-- Main Workspace -->
+    <!-- Main Canvas-First Workspace -->
     <main class="workspace" id="main-workspace">
+      <!-- Spotlight-Style Omnibox Search -->
       <div class="search-bar" id="search-bar">
         <div class="search-bar-top">
           <span class="search-omni-icon" aria-hidden="true">
@@ -182,13 +129,13 @@
           </span>
           <input type="text" id="search-input" placeholder="输入关键词定位节点或直达软件设置，按 Enter 跳转..." autocomplete="off" />
           <span class="search-count" id="search-count">0 / 0</span>
-          <button class="icon-btn-sm" id="btn-search-prev" title="上一个节点匹配 (Shift+Enter)">
+          <button type="button" class="icon-btn-sm" id="btn-search-prev" title="上一个节点匹配 (Shift+Enter)">
             <svg class="pm-svg-ico" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><polyline points="18 15 12 9 6 15"/></svg>
           </button>
-          <button class="icon-btn-sm" id="btn-search-next" title="下一个节点匹配 (Enter)">
+          <button type="button" class="icon-btn-sm" id="btn-search-next" title="下一个节点匹配 (Enter)">
             <svg class="pm-svg-ico" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
           </button>
-          <button class="icon-btn-sm" id="btn-search-close" title="关闭搜索 (Esc)">
+          <button type="button" class="icon-btn-sm" id="btn-search-close" title="关闭搜索 (Esc)">
             <svg class="pm-svg-ico" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
           </button>
         </div>
@@ -200,28 +147,28 @@
         <div class="search-results-list" id="search-results-list"></div>
       </div>
 
-      <!-- Typora-Style Collapsible Local File Sidebar -->
-      <aside class="file-sidebar" id="file-sidebar"></aside>
+      <!-- Floating Left Finder / Notes File Sidebar (Hidden by Default) -->
+      <aside class="file-sidebar" id="file-sidebar" aria-label="文件与文稿导航"></aside>
 
-      <!-- Outline Pane -->
-      <aside class="outline-pane" id="outline-pane">
+      <!-- Bi-directional Outline Pane -->
+      <aside class="outline-pane" id="outline-pane" aria-label="大纲视图">
         <div class="outline-header">
-          <span>大纲编辑器</span>
+          <span>大纲</span>
           <div style="display:flex;gap:4px;">
-            <button class="icon-btn-sm" id="btn-outline-expand">全展开</button>
-            <button class="icon-btn-sm" id="btn-outline-collapse">全折叠</button>
+            <button type="button" class="chip-btn" id="btn-outline-expand">全展开</button>
+            <button type="button" class="chip-btn" id="btn-outline-collapse">全折叠</button>
           </div>
         </div>
         <div class="outline-list" id="outline-list"></div>
       </aside>
 
-      <!-- Active Editable Mind Map Canvas Stage -->
+      <!-- Immersive Freeform Mind Map Canvas Stage -->
       <section class="canvas-stage" id="canvas-stage">
         <div class="split-active-badge" id="split-active-badge">当前编辑画布</div>
 
         <div class="focus-banner" id="focus-banner">
-          <span>聚焦演示中 · 仅点亮当前分支</span>
-          <button id="btn-exit-focus">退出聚焦</button>
+          <span>专注模式 · 仅点亮当前分支</span>
+          <button type="button" id="btn-exit-focus">退出专注</button>
         </div>
 
         <div class="export-progress-pill" id="export-progress-pill">
@@ -229,8 +176,8 @@
           <span id="export-progress-text">正在准备导出...</span>
         </div>
 
-        <!-- Floating Frosted-Glass Node Control Bar & Unclipped Popover Host -->
-        <div class="node-floating-bar" id="node-floating-bar" role="toolbar" aria-label="节点快捷控制栏"></div>
+        <!-- Node Quick Style Floating Pill & Popover Host -->
+        <div class="node-floating-bar" id="node-floating-bar" role="toolbar" aria-label="节点快捷格式栏"></div>
         <div id="fb-popovers-host"></div>
 
         <svg id="mindmap-svg">
@@ -249,31 +196,82 @@
           <textarea class="inline-editor" id="inline-editor" rows="1"></textarea>
         </div>
 
-        <div class="canvas-hud">
-          <button class="icon-btn-sm hud-tool-btn active" id="btn-tool-select" title="选择与框选工具 (V)">框选</button>
-          <button class="icon-btn-sm hud-tool-btn" id="btn-tool-pan" title="抓手平移工具 (H)">抓手</button>
-          <span class="hud-sel-badge" id="hud-selection-count">已选 1</span>
+        <!-- Bottom-Left Liquid Glass Zoom Controller -->
+        <div class="canvas-hud" aria-label="画布缩放控制">
+          <button type="button" class="icon-btn-sm" id="btn-zoom-out" title="缩小" aria-label="缩小画布">
+            <svg class="pm-svg-ico" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          </button>
+          <span id="zoom-label" class="hud-zoom-val" title="点击重置为 100%">100%</span>
+          <button type="button" class="icon-btn-sm" id="btn-zoom-in" title="放大" aria-label="放大画布">
+            <svg class="pm-svg-ico" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          </button>
           <span class="hud-sep"></span>
-          <button class="icon-btn-sm" id="btn-zoom-out" title="缩小">−</button>
-          <span id="zoom-label" style="min-width:44px;text-align:center;font-weight:600;">100%</span>
-          <button class="icon-btn-sm" id="btn-zoom-in" title="放大">+</button>
-          <button class="icon-btn-sm" id="btn-fit-view" title="适应画布 (Ctrl+0)">适应</button>
-          <button class="icon-btn-sm" id="btn-center-root" title="回到中心主题">居中</button>
+          <button type="button" class="icon-btn-sm" id="btn-fit-view" title="适应画布 (Ctrl+0)" aria-label="适应画布">
+            <svg class="pm-svg-ico" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+          </button>
+          <button type="button" class="icon-btn-sm" id="btn-center-root" title="回到中心主题" aria-label="回到中心主题">
+            <svg class="pm-svg-ico" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><circle cx="12" cy="12" r="7"/><line x1="12" y1="2" x2="12" y2="5"/><line x1="12" y1="19" x2="12" y2="22"/><line x1="2" y1="12" x2="5" y2="12"/><line x1="19" y1="12" x2="22" y2="12"/></svg>
+          </button>
+          <span class="hud-sel-badge" id="hud-selection-count">已选 1</span>
           <span class="hud-perf-badge" id="hud-perf-badge" title="硬件负载调度状态">均衡</span>
         </div>
 
-        <div class="minimap-box" id="minimap-box" title="点击或拖拽快速定位画布">
+        <!-- Bottom-Center Apple Liquid Glass Floating Dock -->
+        <div class="lg-bottom-dock" id="bottom-dock" role="toolbar" aria-label="画布工具栏">
+          <div class="lg-dock-group">
+            <button type="button" class="lg-dock-btn active" id="btn-tool-select" data-tip="选择 (V)" aria-label="选择工具">
+              <svg class="pm-svg-ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3.5 18.5 11l-6.1 1.6L10.3 18.5 5 3.5Z"/></svg>
+            </button>
+            <button type="button" class="lg-dock-btn" id="btn-tool-pan" data-tip="移动画布 (H)" aria-label="移动画布工具">
+              <svg class="pm-svg-ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M18 11V6a1.5 1.5 0 0 0-3 0v4"/><path d="M15 10V4.5a1.5 1.5 0 0 0-3 0V10"/><path d="M12 10V5.5a1.5 1.5 0 0 0-3 0V12"/><path d="M9 12.5V9a1.5 1.5 0 0 0-3 0v6a6 6 0 0 0 12 0v-4a1.5 1.5 0 0 0-3 0"/></svg>
+            </button>
+          </div>
+          <span class="lg-dock-sep" aria-hidden="true"></span>
+          <div class="lg-dock-group">
+            <button type="button" class="lg-dock-btn" id="btn-add-child" data-tip="添加主题 (Tab)" aria-label="添加子主题">
+              <svg class="pm-svg-ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
+            </button>
+            <button type="button" class="lg-dock-btn" id="dock-btn-edit" data-tip="编辑文字 (Space)" aria-label="编辑选中主题文字">
+              <svg class="pm-svg-ico" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+            </button>
+            <button type="button" class="lg-dock-btn" id="btn-task" data-tip="任务勾选 (Ctrl+T)" aria-label="切换任务勾选">
+              <svg class="pm-svg-ico" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/><polyline points="8.5 12 11 14.5 16 9.5"/></svg>
+            </button>
+          </div>
+          <span class="lg-dock-sep" aria-hidden="true"></span>
+          <div class="lg-dock-group">
+            <button type="button" class="lg-dock-btn" id="dock-btn-palette" data-tip="配色" aria-label="快捷配色" aria-haspopup="menu">
+              <svg class="pm-svg-ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".8" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".8" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".8" fill="currentColor"/><circle cx="6.5" cy="12" r=".8" fill="currentColor"/><path d="M12 2a10 10 0 0 0-1 20c1.4 0 2-1 2-2 0-.6-.2-1-.2-1.5 0-.8.7-1.5 1.5-1.5H16a6 6 0 0 0 6-6c0-5-4.5-9-10-9z"/></svg>
+            </button>
+            <button type="button" class="lg-dock-btn" id="dock-btn-more" data-tip="更多操作" aria-label="更多插入操作" aria-haspopup="menu">
+              <svg class="pm-svg-ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="12" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><circle cx="18" cy="12" r="1.4" fill="currentColor"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- Bottom-Right Focus Mode & Minimap Toggle -->
+        <div class="focus-hud" aria-label="专注与导航">
+          <button type="button" class="lg-nav-btn is-icon-only" id="btn-minimap-toggle" title="显示 / 隐藏缩略小地图" aria-label="切换小地图">
+            <svg class="pm-svg-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/></svg>
+          </button>
+          <button type="button" class="lg-nav-btn" id="btn-focus" title="专注模式 (F)">
+            <svg class="pm-svg-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.5"/><path d="M4 9V6a2 2 0 0 1 2-2h3M15 4h3a2 2 0 0 1 2 2v3M20 15v3a2 2 0 0 1-2 2h-3M9 20H6a2 2 0 0 1-2-2v-3"/></svg>
+            <span class="btn-label">专注</span>
+          </button>
+        </div>
+
+        <div class="minimap-box hidden" id="minimap-box" title="点击或拖拽快速定位画布">
           <svg id="minimap-svg"></svg>
         </div>
       </section>
 
-      <!-- Side-by-Side 50/50 Dual-Canvas Split Pane (click to activate full editing!) -->
+      <!-- Side-by-Side 50/50 Dual-Canvas Split Pane -->
       <aside class="compare-pane" id="compare-pane">
         <div class="compare-header">
           <select id="compare-doc-select" class="ctrl-select" style="flex:1;max-width:240px;"></select>
-          <button class="chip-btn" id="btn-compare-activate" title="点击激活此侧画布为完整编辑状态">激活编辑</button>
-          <button class="icon-btn-sm" id="btn-compare-fit" title="适应对照视图">适应</button>
-          <button class="icon-btn-sm" id="btn-compare-close" title="关闭对照分屏">
+          <button type="button" class="chip-btn" id="btn-compare-activate" title="点击激活此侧画布为完整编辑状态">激活编辑</button>
+          <button type="button" class="icon-btn-sm" id="btn-compare-fit" title="适应对照视图">适应</button>
+          <button type="button" class="icon-btn-sm" id="btn-compare-close" title="关闭对照分屏">
             <svg class="pm-svg-ico" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
           </button>
         </div>
@@ -285,18 +283,124 @@
         </div>
       </aside>
 
-      <!-- Right 4-Tab Format Inspector -->
-      <aside class="inspector" id="inspector">
-        <div class="inspector-tabs">
-          <button class="insp-tab active" data-insp="style">节点样式</button>
-          <button class="insp-tab" data-insp="layout">布局 (54)</button>
-          <button class="insp-tab" data-insp="palette">配色 (65)</button>
-          <button class="insp-tab" data-insp="canvas">画布</button>
+      <!-- Floating Right Keynote-Style 3-Tab Format Inspector (Collapsed by Default) -->
+      <aside class="inspector collapsed" id="inspector" aria-label="格式检查器">
+        <div class="inspector-tabs" role="tablist">
+          <button type="button" class="insp-tab active" data-insp="style" role="tab">样式</button>
+          <button type="button" class="insp-tab" data-insp="text" role="tab">文本</button>
+          <button type="button" class="insp-tab" data-insp="layout" role="tab">布局</button>
         </div>
         <div class="inspector-body" id="inspector-body"></div>
       </aside>
     </main>
   </div>
+
+  <!-- Liquid Glass Dropdown Menus (Viewport-Clamped, Auto-Dismiss) -->
+  <div class="lg-dropdown" id="doc-dropdown-menu" role="menu">
+    <button type="button" class="lg-menu-item" id="btn-open-library">
+      <span class="lg-menu-item-left"><svg class="pm-svg-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="3" y="4" width="7" height="7" rx="2"/><rect x="14" y="4" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg><span>文稿库与模板</span></span>
+      <span class="ctx-kbd">Library</span>
+    </button>
+    <div class="lg-menu-sep"></div>
+    <button type="button" class="lg-menu-item" id="btn-new-doc">
+      <span class="lg-menu-item-left"><svg class="pm-svg-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg><span>新建导图</span></span>
+      <span class="ctx-kbd">Ctrl+N</span>
+    </button>
+    <button type="button" class="lg-menu-item" id="btn-templates">
+      <span class="lg-menu-item-left"><svg class="pm-svg-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg><span>从模板新建…</span></span>
+    </button>
+    <button type="button" class="lg-menu-item" id="btn-open">
+      <span class="lg-menu-item-left"><svg class="pm-svg-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>打开 / 导入…</span></span>
+      <span class="ctx-kbd">Ctrl+O</span>
+    </button>
+    <button type="button" class="lg-menu-item" id="btn-save">
+      <span class="lg-menu-item-left"><svg class="pm-svg-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg><span>保存</span></span>
+      <span class="ctx-kbd">Ctrl+S</span>
+    </button>
+    <button type="button" class="lg-menu-item" id="btn-recent">
+      <span class="lg-menu-item-left"><svg class="pm-svg-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg><span>最近打开</span></span>
+    </button>
+    <div class="lg-menu-sep"></div>
+    <button type="button" class="lg-menu-item" id="btn-cmd-paste">
+      <span class="lg-menu-item-left"><svg class="pm-svg-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg><span>命令行一键生图</span></span>
+      <span class="ctx-kbd">Ctrl+Shift+V</span>
+    </button>
+    <button type="button" class="lg-menu-item" id="btn-visio-viewer">
+      <span class="lg-menu-item-left"><svg class="pm-svg-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="3" y="3" width="8" height="7" rx="1.8"/><rect x="13" y="14" width="8" height="7" rx="1.8"/><path d="M7 10v7h6"/></svg><span>内置 Visio 查看器</span></span>
+    </button>
+    <div class="lg-menu-sep"></div>
+    <button type="button" class="lg-menu-item" id="btn-settings">
+      <span class="lg-menu-item-left"><svg class="pm-svg-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span>偏好设置…</span></span>
+    </button>
+    <button type="button" class="lg-menu-item" id="btn-contact">
+      <span class="lg-menu-item-left"><svg class="pm-svg-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="3" y="5" width="18" height="14" rx="2"/><polyline points="3 7 12 13 21 7"/></svg><span>关于与反馈</span></span>
+    </button>
+  </div>
+
+  <div class="lg-dropdown" id="top-more-menu" role="menu">
+    <button type="button" class="lg-menu-item" id="btn-search">
+      <span class="lg-menu-item-left"><svg class="pm-svg-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="15.8" y2="15.8"/></svg><span>全局搜索</span></span>
+      <span class="ctx-kbd">Ctrl+F</span>
+    </button>
+    <button type="button" class="lg-menu-item" id="btn-compare">
+      <span class="lg-menu-item-left"><svg class="pm-svg-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="12" y1="4" x2="12" y2="20"/></svg><span>双图 50/50 对照</span></span>
+    </button>
+    <button type="button" class="lg-menu-item" id="btn-follow">
+      <span class="lg-menu-item-left"><svg class="pm-svg-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg><span>自动跟随选中节点</span></span>
+    </button>
+    <button type="button" class="lg-menu-item" id="btn-ai">
+      <span class="lg-menu-item-left"><svg class="pm-svg-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M12 3l1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6Z"/></svg><span>AI 智能助手</span></span>
+    </button>
+    <div class="lg-menu-sep"></div>
+    <button type="button" class="lg-menu-item" id="btn-shortcuts-help">
+      <span class="lg-menu-item-left"><svg class="pm-svg-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="2" y="6" width="20" height="12" rx="2"/><line x1="6" y1="10" x2="6.01" y2="10"/><line x1="10" y1="10" x2="10.01" y2="10"/><line x1="14" y1="10" x2="14.01" y2="10"/><line x1="18" y1="10" x2="18.01" y2="10"/><line x1="7" y1="14" x2="17" y2="14"/></svg><span>快捷键一览</span></span>
+      <span class="ctx-kbd">Ctrl+/</span>
+    </button>
+    <button type="button" class="lg-menu-item" id="btn-more-settings">
+      <span class="lg-menu-item-left"><svg class="pm-svg-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span>偏好设置…</span></span>
+    </button>
+  </div>
+
+  <div class="lg-dropdown" id="dock-more-menu" role="menu">
+    <button type="button" class="lg-menu-item" id="btn-add-sibling">
+      <span class="lg-menu-item-left"><svg class="pm-svg-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="4" y="4" width="16" height="6" rx="2"/><rect x="4" y="14" width="16" height="6" rx="2"/></svg><span>添加同级主题</span></span>
+      <span class="ctx-kbd">Enter</span>
+    </button>
+    <div class="lg-menu-sep"></div>
+    <button type="button" class="lg-menu-item" id="btn-note">
+      <span class="lg-menu-item-left"><svg class="pm-svg-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M15.5 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8.5L15.5 3Z"/><polyline points="15 3 15 9 21 9"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg><span>备注说明</span></span>
+    </button>
+    <button type="button" class="lg-menu-item" id="btn-link">
+      <span class="lg-menu-item-left"><svg class="pm-svg-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg><span>插入链接</span></span>
+    </button>
+    <button type="button" class="lg-menu-item" id="btn-image">
+      <span class="lg-menu-item-left"><svg class="pm-svg-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 15-4.5-4.5L7 20"/></svg><span>插入图片</span></span>
+    </button>
+    <button type="button" class="lg-menu-item" id="btn-draw">
+      <span class="lg-menu-item-left"><svg class="pm-svg-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75"><path d="m12 19 7-7 3 3-7 7-3-3z"/><path d="m18 13-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/></svg><span>手绘涂鸦</span></span>
+    </button>
+    <button type="button" class="lg-menu-item" id="btn-latex">
+      <span class="lg-menu-item-left"><svg class="pm-svg-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M18 5H7l6 7-6 7h11"/></svg><span>LaTeX 公式</span></span>
+    </button>
+    <div class="lg-menu-sep"></div>
+    <button type="button" class="lg-menu-item" id="btn-lead-icon">
+      <span class="lg-menu-item-left"><svg class="pm-svg-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M12 3l1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6Z"/></svg><span>前置图标</span></span>
+    </button>
+    <button type="button" class="lg-menu-item" id="btn-sticker">
+      <span class="lg-menu-item-left"><svg class="pm-svg-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75"><polygon points="12 3 14.8 8.7 21 9.6 16.5 14 17.6 20.2 12 17.2 6.4 20.2 7.5 14 3 9.6 9.2 8.7 12 3"/></svg><span>贴纸库</span></span>
+    </button>
+    <button type="button" class="lg-menu-item" id="btn-assoc">
+      <span class="lg-menu-item-left"><svg class="pm-svg-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="4" cy="18" r="2"/><circle cx="20" cy="6" r="2"/><path d="M6 18C12 18 12 6 18 6"/></svg><span>跨节点关联线</span></span>
+    </button>
+    <button type="button" class="lg-menu-item" id="btn-summary">
+      <span class="lg-menu-item-left"><svg class="pm-svg-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M8 4H6a2 2 0 0 0-2 2v4a2 2 0 0 1-2 2 2 2 0 0 1 2 2v4a2 2 0 0 0 2 2h2"/><path d="M16 4h2a2 2 0 0 1 2 2v4a2 2 0 0 0 2 2 2 2 0 0 0-2 2v4a2 2 0 0 1-2 2h-2"/></svg><span>分支概括</span></span>
+    </button>
+  </div>
+
+  <div class="lg-dropdown" id="dock-palette-popover" role="menu" style="min-width:236px;padding:12px;"></div>
+
+  <!-- macOS Finder / Keynote Document Library Overlay -->
+  <div class="doc-library-overlay" id="doc-library-overlay" aria-hidden="true"></div>
 
   <div class="note-popover" id="note-popover"></div>
   <div class="ctx-menu" id="ctx-menu"></div>
@@ -306,7 +410,7 @@
     <div class="modal-dialog" id="modal-dialog">
       <div class="modal-header">
         <span id="modal-title">对话框</span>
-        <button class="icon-btn-sm" id="modal-close" aria-label="关闭对话框">
+        <button type="button" class="icon-btn-sm" id="modal-close" aria-label="关闭对话框">
           <svg class="pm-svg-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
       </div>

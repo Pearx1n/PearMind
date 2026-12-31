@@ -3,6 +3,7 @@ import {
   el, state, hooks, activeDoc, findNodeInDoc, getSelectedNodes,
   recordUndo, PEAR_FRESH_SWATCHES
 } from "./state.js";
+import { openDropdownAnchored, closeAllDropdowns } from "./search-io.js";
 import { deleteNode, copySelectedNodes, pasteInteractive } from "./tree-ops.js";
 import { svgIcon } from "./icons-svg.js";
 
@@ -80,12 +81,12 @@ function buildPopovers(host) {
       '<div class="fb-font-list" id="fb-font-list"></div>' +
     '</div>' +
     '<div class="fb-popover" id="fb-color-popover">' +
-      '<div style="font-size:11px;font-weight:700;color:var(--ms-text-muted);margin-bottom:2px;">梨想清风 · 文字色</div>' +
+      '<div style="font-size:11px;font-weight:600;color:var(--ms-text-muted);margin-bottom:2px;">文字色</div>' +
       '<div class="fb-color-grid">' +
         PEAR_FRESH_SWATCHES.map((c) => '<button type="button" class="fb-dot" data-fb-text="' + c.value + '" title="' + c.name + '" style="background:' + c.value + ';"></button>').join("") +
       '</div>' +
       '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:4px;padding-top:6px;border-top:1px solid var(--ms-border);">' +
-        '<label class="color-well-label"><input type="color" id="fb-text-picker" value="#163020" /><span>自定义颜色</span></label>' +
+        '<label class="color-well-label"><input type="color" id="fb-text-picker" value="#1D1D1F" /><span>自定义颜色</span></label>' +
         '<button type="button" class="chip-btn" id="fb-text-reset">默认</button>' +
       '</div>' +
     '</div>' +
@@ -319,24 +320,73 @@ export function updateFloatingBar() {
   const barH = bar.offsetHeight || 40;
   bar.style.maxWidth = Math.max(220, stageW - 24) + "px";
 
+  const minTop = 68;
+  const maxBot = stageH - 86;
   const clampedLeft = Math.max(12, Math.min(stageW - barW - 12, Math.round(nodeLeft + nodeW / 2 - barW / 2)));
   const aboveTop = Math.round(nodeTop - barH - 12);
   const belowTop = Math.round(nodeTop + nodeH + 12);
   let finalLeft = clampedLeft;
   let targetTop = aboveTop;
-  if (aboveTop < 10) {
-    if (belowTop + barH <= stageH - 54) {
+  if (aboveTop < minTop) {
+    if (belowTop + barH <= maxBot) {
       targetTop = belowTop;
     } else if (nodeLeft + nodeW + 14 + barW <= stageW - 12) {
       finalLeft = Math.round(nodeLeft + nodeW + 14);
-      targetTop = Math.max(10, Math.min(stageH - barH - 54, Math.round(nodeTop + nodeH / 2 - barH / 2)));
+      targetTop = Math.max(minTop, Math.min(maxBot - barH, Math.round(nodeTop + nodeH / 2 - barH / 2)));
     } else if (nodeLeft - 14 - barW >= 12) {
       finalLeft = Math.round(nodeLeft - 14 - barW);
-      targetTop = Math.max(10, Math.min(stageH - barH - 54, Math.round(nodeTop + nodeH / 2 - barH / 2)));
+      targetTop = Math.max(minTop, Math.min(maxBot - barH, Math.round(nodeTop + nodeH / 2 - barH / 2)));
     } else {
-      targetTop = Math.max(10, stageH - barH - 54);
+      targetTop = Math.max(minTop, maxBot - barH);
     }
+  } else if (aboveTop + barH > maxBot) {
+    targetTop = Math.max(minTop, maxBot - barH);
   }
   bar.style.left = finalLeft + "px";
   bar.style.top = targetTop + "px";
+}
+
+export function openDockPalettePopover(triggerEl) {
+  const pop = el("dock-palette-popover");
+  if (!pop || !triggerEl) return;
+  pop.innerHTML =
+    '<div style="font-size:11.5px;font-weight:600;color:var(--ms-text-muted);margin-bottom:8px;">快速应用节点色彩</div>' +
+    '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;" id="dock-pal-dots"></div>' +
+    '<div style="display:flex;gap:6px;">' +
+      '<button type="button" class="chip-btn" id="dock-pal-reset" style="flex:1;">恢复主题色</button>' +
+      '<button type="button" class="chip-btn active" id="dock-pal-open-insp" style="flex:1;">全部配色…</button>' +
+    '</div>';
+  const dots = pop.querySelector("#dock-pal-dots");
+  PEAR_FRESH_SWATCHES.forEach((c) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "swatch";
+    b.style.background = c.value;
+    b.title = c.name;
+    b.onclick = () => {
+      recordUndo("快速修改节点配色");
+      getSelectedNodes().forEach((n) => {
+        const isLight = c.value === "#FFFFFF";
+        n.style = Object.assign({}, n.style || {}, { fill: c.value, textColor: isLight ? "#1D1D1F" : "#FFFFFF", border: isLight ? "rgba(29,29,31,0.12)" : c.value });
+      });
+      closeAllDropdowns();
+      hooks.renderAll();
+    };
+    dots.appendChild(b);
+  });
+  pop.querySelector("#dock-pal-reset").onclick = () => {
+    recordUndo("重置节点颜色");
+    getSelectedNodes().forEach((n) => {
+      if (n.style) { delete n.style.fill; delete n.style.textColor; delete n.style.border; }
+    });
+    closeAllDropdowns();
+    hooks.renderAll();
+  };
+  pop.querySelector("#dock-pal-open-insp").onclick = () => {
+    closeAllDropdowns();
+    state.inspectorOpen = true;
+    state.inspTab = "style";
+    hooks.renderAll();
+  };
+  openDropdownAnchored(pop, triggerEl, true);
 }
