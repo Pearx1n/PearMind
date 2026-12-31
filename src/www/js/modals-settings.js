@@ -98,7 +98,8 @@ export function openSettingsModal(settings, defaultShortcuts, shortcutLabels, ct
     aiEnabled: true,
     aiEndpoint: "https://api.openai.com/v1",
     aiApiKey: "",
-    aiModel: "gpt-4o-mini"
+    aiModel: "gpt-4o-mini",
+    autoCheckUpdates: true
   }, JSON.parse(JSON.stringify(settings || {})));
   working.shortcuts = Object.assign({}, defaultShortcuts, working.shortcuts || {});
 
@@ -385,14 +386,19 @@ export function openSettingsModal(settings, defaultShortcuts, shortcutLabels, ct
       '<div class="field-row"><label>API Endpoint</label><input type="text" id="sa-ai-ep" class="ctrl-input" style="width:min(300px,100%);" value="' + escHtml(working.aiEndpoint) + '"/></div>' +
       '<div class="field-row"><label>API Key</label><div style="display:flex;gap:6px;width:min(300px,100%);"><input type="' + (showKey ? "text" : "password") + '" id="sa-ai-key" class="ctrl-input" style="flex:1;min-width:0;" value="' + escHtml(working.aiApiKey) + '"/><button type="button" class="chip-btn" id="sa-toggle-key">' + (showKey ? "隐藏" : "显示") + "</button></div></div>" +
       '<div class="field-row"><label>模型</label><input type="text" id="sa-ai-model" class="ctrl-input" style="width:min(300px,100%);" value="' + escHtml(working.aiModel) + '"/></div>' +
+      '</div><div class="settings-card"><h4>软件更新</h4>' +
+      '<div class="field-row"><label for="sa-auto-update">启动时自动检查新版本（GitHub Releases）</label><input type="checkbox" id="sa-auto-update" ' + (working.autoCheckUpdates !== false ? "checked" : "") + '/></div>' +
+      '<div class="field-row" style="margin-bottom:0;"><span>当前版本：PearMind v' + escHtml(ver) + '</span><button type="button" class="secondary-btn" id="set-check-update">立即检查更新</button></div>' +
       '</div><div class="settings-card"><h4>关于 PearMind</h4><div class="about-slogan-banner" style="margin-bottom:8px;">快使用梨想，把你的想法都展示出来吧！</div>' +
-      '<div style="font-size:12px;color:var(--ms-text-muted);">PearMind v' + escHtml(ver) + ' · Rust + Tauri 2.x 跨平台内核 + 硬件负载调度 + 增量渲染引擎</div>' +
+      '<div style="font-size:12px;color:var(--ms-text-muted);">PearMind v' + escHtml(ver) + ' · Rust + Tauri 2.x 跨平台内核 + Liquid Glass 设计系统</div>' +
       '<div class="about-credit-box" style="margin-top:8px;">本软件由 Google Antigravity 使用 Rust 语言开发，软件参照 Mac Store 中来自于开发者潘佳文的 MindSpace 开发，请支持大佬在 Mac 端订阅使用。</div></div></div>';
     contentEl.querySelector("#sa-ai-en").onchange = (e) => { working.aiEnabled = e.target.checked; };
     contentEl.querySelector("#sa-ai-ep").oninput = (e) => { working.aiEndpoint = e.target.value.trim(); };
     contentEl.querySelector("#sa-ai-key").oninput = (e) => { working.aiApiKey = e.target.value.trim(); };
     contentEl.querySelector("#sa-ai-model").oninput = (e) => { working.aiModel = e.target.value.trim(); };
     contentEl.querySelector("#sa-toggle-key").onclick = () => { showKey = !showKey; renderTab(); };
+    contentEl.querySelector("#sa-auto-update").onchange = (e) => { working.autoCheckUpdates = e.target.checked; };
+    contentEl.querySelector("#set-check-update").onclick = () => { if (ctx.onCheckUpdates) ctx.onCheckUpdates(); };
   }
 
   function renderTabWithFocus() {

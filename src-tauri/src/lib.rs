@@ -4,6 +4,7 @@ pub mod fs_safe;
 pub mod job;
 pub mod pdf;
 pub mod scheduler;
+pub mod updater;
 
 use commands::AppState;
 use serde_json::json;
@@ -241,6 +242,9 @@ pub fn run(cfg: AppLaunchConfig) {
             commands::ai_request,
             commands::shell_open_external,
             commands::shell_open_local,
+            commands::update_check,
+            commands::update_download,
+            commands::update_install,
             commands::selftest_temp_dir,
             commands::selftest_export_pdf,
             commands::selftest_visio_roundtrip,

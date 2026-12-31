@@ -2,13 +2,14 @@ use crate::bridge;
 use crate::job;
 use crate::pdf;
 use crate::scheduler::{HardwareScheduler, PerfMode};
+use crate::updater;
 use serde_json::{json, Value};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, State, Theme, WebviewWindow};
+use tauri::{AppHandle, Emitter, State, Theme, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 pub const APP_VERSION: &str = env!("MINDSPACE_VERSION");
@@ -692,6 +693,101 @@ pub fn shell_open_local(payload: Option<Value>) -> Result<Value, String> {
     let path_str = p.get("path").and_then(|v| v.as_str()).unwrap_or("");
     bridge::open_local_path(path_str)?;
     Ok(Value::Null)
+}
+
+#[tauri::command]
+pub async fn update_check(
+    state: State<'_, AppState>,
+    payload: Option<Value>,
+) -> Result<Value, String> {
+    let p = empty_obj(payload);
+    if state.is_headless {
+        if let Some(mock_rel) = p.get("mockRelease") {
+            return updater::evaluate_release_json(
+                APP_VERSION,
+                mock_rel,
+                std::env::consts::OS,
+                std::env::consts::ARCH,
+                updater::detect_windows_is_installed(),
+            );
+        }
+    }
+    tauri::async_runtime::spawn_blocking(|| updater::check_latest_release(APP_VERSION))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn update_download(
+    app: AppHandle,
+    payload: Option<Value>,
+) -> Result<Value, String> {
+    let p = empty_obj(payload);
+    let url = p
+        .get("downloadUrl")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let asset_name = p
+        .get("assetName")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if url.is_empty() || asset_name.is_empty() {
+        return Err("缺少更新包下载地址或文件名".to_string());
+    }
+    let app_h = app.clone();
+    let (file_path, size) = tauri::async_runtime::spawn_blocking(move || {
+        updater::download_update_asset(&url, &asset_name, |downloaded, total| {
+            let pct = if total > 0 {
+                ((downloaded as f64 / total as f64) * 100.0).min(100.0).round() as u32
+            } else {
+                0
+            };
+            let _ = app_h.emit(
+                "updater:progress",
+                json!({
+                    "downloaded": downloaded,
+                    "total": total,
+                    "percent": pct
+                }),
+            );
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    Ok(json!({
+        "ok": true,
+        "filePath": file_path.to_string_lossy(),
+        "size": size
+    }))
+}
+
+#[tauri::command]
+pub fn update_install(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    payload: Option<Value>,
+) -> Result<Value, String> {
+    let p = empty_obj(payload);
+    let file_path = p.get("filePath").and_then(|v| v.as_str()).unwrap_or("").trim();
+    if file_path.is_empty() {
+        return Err("缺少已下载的安装包路径".to_string());
+    }
+    let action = updater::launch_downloaded_update(Path::new(file_path))?;
+    if action == "launched-installer" {
+        state.is_dirty.store(false, Ordering::SeqCst);
+        state.force_close.store(true, Ordering::SeqCst);
+        let app_h = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            app_h.exit(0);
+        });
+    }
+    Ok(json!({ "ok": true, "action": action }))
 }
 
 #[tauri::command]

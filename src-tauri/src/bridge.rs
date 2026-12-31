@@ -233,7 +233,7 @@ mod plat {
             let is_https = comps.nScheme.0 == 2;
 
             let h_session = WinHttpOpen(
-                w!("PearMind/2.9"),
+                w!("PearMind/3.0"),
                 WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                 PCWSTR::null(),
                 PCWSTR::null(),

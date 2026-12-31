@@ -34,7 +34,8 @@ const SETTING_SEARCH_ITEMS = [
   { tab: "animations", ctrlId: "sa-wobble", title: "新建 / 粘贴节点弹性晃动动画", keys: "晃动动画 弹性 晃动 wobble 动效" },
   { tab: "typography", ctrlId: "st-global-font", title: "全局默认节点字体与本机字体库", keys: "字体 font typography" },
   { tab: "shortcuts", ctrlId: "sk-reset", title: "快捷键自定义与恢复默认 (Ctrl+/)", keys: "快捷键 shortcut key" },
-  { tab: "ai_about", ctrlId: "sa-ai-en", title: "AI 智能大纲助手与 API 设置", keys: "ai 助手 模型 api" }
+  { tab: "ai_about", ctrlId: "sa-ai-en", title: "AI 智能大纲助手与 API 设置", keys: "ai 助手 模型 api" },
+  { tab: "ai_about", ctrlId: "set-check-update", title: "检查软件更新与启动自动更新提醒", keys: "更新 升级 新版本 update upgrade check version" }
 ];
 
 export function openSearchBar() {

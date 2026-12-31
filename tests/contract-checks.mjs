@@ -274,6 +274,12 @@ check("5000 个节点全选后仍保留全部 ID", 5000, state.selectedIds.lengt
 assertTrue("5000 节点全选与校验耗时 < 25ms", sel5kMs < 25, "sel5kMs=" + sel5kMs.toFixed(2));
 assertTrue("O(1) findNodeInDoc 可命中深层末节点", findNodeInDoc(mDoc, nodes[4999].id)?.node === nodes[4999]);
 
+// 14. Auto-Updater SemVer & Size Formatting
+check("更新版本比较：2.9.0 -> 3.0.0 识别为新版", 1, MS.Updater.compareVersions("2.9.0", "3.0.0"));
+check("更新版本比较：3.0.0 -> 3.0.0 识别为相同", 0, MS.Updater.compareVersions("3.0.0", "3.0.0"));
+check("更新版本比较：3.1.0 -> 3.0.0 识别为旧版", -1, MS.Updater.compareVersions("3.1.0", "3.0.0"));
+check("安装包体积格式化：2964541 bytes", "2.83 MiB", MS.Updater.formatBytes(2964541));
+
 for (const key of ["justCreatedTimer", "autoSaveTimer", "stateSyncTimer", "toastTimer"]) clearTimeout(hooks[key]);
 
 const report = {

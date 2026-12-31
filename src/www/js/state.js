@@ -187,7 +187,8 @@ export const BORDER_COLOR_SWATCHES = [
 ];
 
 export const state = {
-  appVersion: "2.9.0",
+  appVersion: "3.0.0",
+  updateInfo: null,
   bootStartMs: performance.now(),
   bootElapsedMs: 0,
   docs: [],
@@ -282,6 +283,9 @@ export const state = {
     pinnedFolders: [],
     favoriteFiles: [],
     fileTags: {},
+    autoCheckUpdates: true,
+    skippedUpdateVersion: "",
+    lastUpdateCheckTs: 0,
     shortcuts: Object.assign({}, DEFAULT_SHORTCUTS)
   }
 };

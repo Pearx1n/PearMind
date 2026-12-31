@@ -14,6 +14,7 @@ import "./ai-assistant.js";
 import "./outline-view.js";
 import "./icons-svg.js";
 import { openDocumentLibrary, closeDocumentLibrary, isLibraryOpen } from "./doc-library.js";
+import { openUpdateModal, maybeAutoCheckUpdates } from "./updater.js";
 
 import {
   isWebViewHost, el, Host, DEFAULT_SHORTCUTS, SHORTCUT_LABELS, state, hooks,
@@ -453,6 +454,7 @@ function setupToolbarAndButtons() {
   bind("btn-shortcuts-help", () => openShortcutsModal(state.settings.shortcuts, SHORTCUT_LABELS));
   bind("btn-contact", () => openContactDialog());
   bind("btn-settings", () => openSettingsModalTo("general"));
+  bind("btn-check-update", () => openUpdateModal());
   bind("btn-tool-select", () => setToolMode("select"));
   bind("btn-tool-pan", () => setToolMode("pan"));
   bind("btn-zoom-in", () => { state.zoom = Math.min(3.5, state.zoom * 1.15); renderCanvas({ skipHostState: true }); updateFloatingBar(); });
@@ -529,7 +531,8 @@ export function openSettingsModalTo(tabId, focusCtrlId) {
       showToast("已复制邮箱 " + addr);
     },
     onSendMail: (url) => Host.send("shell.openExternal", { url }),
-    onOpenContact: () => openContactDialog()
+    onOpenContact: () => openContactDialog(),
+    onCheckUpdates: () => { closeModal(); openUpdateModal(); }
   }, (nextSettings, applyNow) => {
     const prevMode = state.settings.perfMode;
     Object.assign(state.settings, nextSettings);
@@ -611,9 +614,6 @@ async function boot() {
     openDocumentByPath,
     createBlankDoc,
     openDocInTab,
-  openDocumentByPath,
-  openDocumentLibrary,
-  closeDocumentLibrary,
     renderTabs,
     renderAll
   }));
@@ -641,10 +641,10 @@ async function boot() {
 
   // Keynote 3-tab Inspector labels stay clean & concise (样式 / 文本 / 布局)
 
-  let ready = { appVersion: "2.9.0", settings: {}, recentFiles: [], hasStateFile: false, localState: {}, systemDark: false };
+  let ready = { appVersion: "3.0.0", settings: {}, recentFiles: [], hasStateFile: false, localState: {}, systemDark: false };
   try { ready = await Host.request("app.ready"); } catch (_) {}
 
-  state.appVersion = ready.appVersion || "2.9.0";
+  state.appVersion = ready.appVersion || "3.0.0";
   state.settings = Object.assign({}, state.settings, ready.settings || {});
   if (!ready.settings || !ready.settings.autoSaveV27Migrated) {
     state.settings.autoSaveEnabled = true;
@@ -686,19 +686,15 @@ async function boot() {
     const ls = state.localState || {};
     if (!state.hasStateFile || !ls.lastRunVersion || ls.lastRunVersion !== state.appVersion) {
       openFirstLaunchModal(state.appVersion, state.changelogSection, () => syncLocalStatePayload());
-    } else if (ls.lastFilePath || ls.lastSnapshot) {
+      } else if (ls.lastFilePath || ls.lastSnapshot) {
       openStartupChoiceModal(ls, ls.lastStartupChoice || "reopen", async (choice) => {
-        if (choice === "library") {
-          openDocumentLibrary("all");
-          return;
-        }
+        if (choice === "library") { openDocumentLibrary("all"); return; }
         state.lastStartupChoice = choice;
-        if (choice === "reopen") {
-          await restoreSavedStartupSession(ls, { cloneDoc, openDocInTab, openDocumentByPath, setSelection, renderAll });
-        }
+        if (choice === "reopen") await restoreSavedStartupSession(ls, { cloneDoc, openDocInTab, openDocumentByPath, setSelection, renderAll });
         syncLocalStatePayload();
       });
     }
+    maybeAutoCheckUpdates();
   }
 
   if (!state.bootElapsedMs) state.bootElapsedMs = Math.max(1, Math.round(performance.now() - state.bootStartMs));
@@ -759,6 +755,7 @@ MS.App = {
   exportDocument,
   openCommandPasteModal,
   openContactDialog,
+  openUpdateModal,
   toggleFileSidebar,
   toggleComparePane,
   activateDocFromSplit,

@@ -573,40 +573,6 @@ const MS = (window.MS = window.MS || {});
           ", cap50=" + cap50Ok + ", rows50=" + histModalRows50 + ", zoomOk=" + zoomIpcOk +
           ", fs16=" + fs16Var + ", ov16=" + fs16NoOverflow + ", fs12=" + fs12Var + ", rev=" + fsRevertVar +
           ", srch=" + searchUndoHit + "/" + searchZoomHit + "/" + searchFontHit);
-        // V29-1: Liquid Glass Canvas-First UI, Document Library, Pure-White Toggle, Root Pear Toggle, Hardware Degradation & Panel-Deducted 50/50 Split
-      MS.App.state.inspectorOpen = true;
-      MS.App.toggleComparePane(true);
-      await nextRaf();
-      const mainR2 = document.getElementById("canvas-stage").getBoundingClientRect();
-      const cmpR2 = document.getElementById("compare-pane").getBoundingClientRect();
-      const splitPanelDeductOk = mainR2.width > 160 && cmpR2.width > 160 && Math.abs(mainR2.width - cmpR2.width) <= 6;
-      MS.App.toggleComparePane(false);
-      MS.App.state.inspectorOpen = false;
-      MS.App.renderAll({ skipHostState: true });
-
-      const lgDoc = MS.App.getActiveDoc();
-      lgDoc.pureWhiteCanvas = true;
-      MS.App.renderCanvas({ skipHostState: true });
-      const pureWhiteOk = document.getElementById("canvas-stage").classList.contains("pure-white-canvas");
-      lgDoc.pureWhiteCanvas = false;
-      MS.App.renderCanvas({ skipHostState: true });
-
-      MS.App.state.scheduler.effectiveDegraded = true;
-      MS.App.renderCanvas({ skipHostState: true });
-      const degradedClassOk = document.body.classList.contains("perf-degraded");
-      MS.App.state.scheduler.effectiveDegraded = false;
-      MS.App.renderCanvas({ skipHostState: true });
-
-      MS.App.openDocumentLibrary("templates");
-      await nextRaf();
-      const libOpenOk = document.getElementById("doc-library-overlay").classList.contains("open");
-      const libCardCount = document.querySelectorAll("#lib-grid .lib-card").length;
-      const libSvgCount = document.querySelectorAll("#lib-grid .lib-card-thumb svg").length;
-      MS.App.closeDocumentLibrary();
-      assert("v29_liquid_glass_ui_and_doc_library",
-        splitPanelDeductOk && pureWhiteOk && degradedClassOk && libOpenOk && libCardCount >= 11 && libSvgCount >= 11,
-        "splitDeduct=" + splitPanelDeductOk + ", pureW=" + pureWhiteOk + ", deg=" + degradedClassOk +
-        ", libOpen=" + libOpenOk + ", cards=" + libCardCount + ", svgs=" + libSvgCount);
     } finally {
         MS.Modals.closeModal();
         MS.App.state.settings = origV272Settings;
@@ -748,6 +714,33 @@ const MS = (window.MS = window.MS || {});
         splitPanelDeductOk && pureWhiteOk && degradedClassOk && libOpenOk && libCardCount >= 11 && libSvgCount >= 11,
         "splitDeduct=" + splitPanelDeductOk + ", pureW=" + pureWhiteOk + ", deg=" + degradedClassOk +
         ", libOpen=" + libOpenOk + ", cards=" + libCardCount + ", svgs=" + libSvgCount);
+
+      // V30-1: Built-in Auto-Updater IPC & Modal Flow
+      const mockRel = {
+        tag_name: "v99.0.0",
+        name: "PearMind v99.0.0",
+        body: "Mock release notes for v3.0 updater test",
+        html_url: "https://github.com/Pearx1n/PearMind/releases/tag/v99.0.0",
+        assets: [
+          { name: "PearMind-Win11-Setup-v99.0.0-x64.exe", browser_download_url: "https://github.com/Pearx1n/PearMind/releases/download/v99.0.0/PearMind-Win11-Setup-v99.0.0-x64.exe", size: 3000000 },
+          { name: "PearMind-Win11-Portable-v99.0.0-x64.exe", browser_download_url: "https://github.com/Pearx1n/PearMind/releases/download/v99.0.0/PearMind-Win11-Portable-v99.0.0-x64.exe", size: 5500000 },
+          { name: "PearMind-macOS-v99.0.0-arm64.dmg", browser_download_url: "https://github.com/Pearx1n/PearMind/releases/download/v99.0.0/PearMind-macOS-v99.0.0-arm64.dmg", size: 4200000 },
+          { name: "PearMind-macOS-v99.0.0-x64.dmg", browser_download_url: "https://github.com/Pearx1n/PearMind/releases/download/v99.0.0/PearMind-macOS-v99.0.0-x64.dmg", size: 4150000 }
+        ]
+      };
+      const updRes = await MS.Host.request("update.check", { mockRelease: mockRel });
+      let updModalOk = false;
+      if (updRes && MS.Updater && MS.Updater.openUpdateModal) {
+        await MS.Updater.openUpdateModal(updRes);
+        await nextRaf();
+        const mBodyTxt = (document.getElementById("modal-body") && document.getElementById("modal-body").textContent) || "";
+        updModalOk = document.getElementById("modal-backdrop").classList.contains("open") &&
+          mBodyTxt.indexOf("99.0.0") >= 0 && !!document.getElementById("upd-download-btn");
+        MS.Modals.closeModal();
+      }
+      assert("v30_updater_check_and_ui_flow",
+        !!(updRes && updRes.ok && updRes.hasUpdate === true && updRes.latestVersion === "99.0.0" && updRes.assetName && updRes.downloadUrl && updModalOk),
+        "ok=" + (updRes && updRes.ok) + ", hasUpd=" + (updRes && updRes.hasUpdate) + ", modal=" + updModalOk);
     } finally {
       for (const td of tempDirs) {
         try { await MS.Host.request("selftest.tempDir", { action: "cleanup", path: td }); } catch (_) {}
