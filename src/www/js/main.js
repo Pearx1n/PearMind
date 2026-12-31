@@ -13,6 +13,7 @@ import "./layout-engine.js";
 import "./ai-assistant.js";
 import "./outline-view.js";
 import "./icons-svg.js";
+import { openDocumentLibrary, closeDocumentLibrary, isLibraryOpen } from "./doc-library.js";
 
 import {
   isWebViewHost, el, Host, DEFAULT_SHORTCUTS, SHORTCUT_LABELS, state, hooks,
@@ -596,6 +597,7 @@ async function boot() {
   hooks.switchDocTab = switchDocTab;
   hooks.refreshFileSidebar = refreshFileSidebar;
   hooks.openDocInTab = openDocInTab;
+  hooks.openDocumentByPath = openDocumentByPath;
   hooks.openSettingsModalTo = openSettingsModalTo;
   hooks.updatePerfBadge = updatePerfBadge;
   hooks.activateDocFromSplit = activateDocFromSplit;
@@ -609,6 +611,9 @@ async function boot() {
     openDocumentByPath,
     createBlankDoc,
     openDocInTab,
+  openDocumentByPath,
+  openDocumentLibrary,
+  closeDocumentLibrary,
     renderTabs,
     renderAll
   }));
@@ -627,6 +632,12 @@ async function boot() {
     }
   });
   setupHostEvents();
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && isLibraryOpen()) {
+      e.preventDefault();
+      closeDocumentLibrary();
+    }
+  });
 
   // Keynote 3-tab Inspector labels stay clean & concise (样式 / 文本 / 布局)
 
@@ -677,6 +688,10 @@ async function boot() {
       openFirstLaunchModal(state.appVersion, state.changelogSection, () => syncLocalStatePayload());
     } else if (ls.lastFilePath || ls.lastSnapshot) {
       openStartupChoiceModal(ls, ls.lastStartupChoice || "reopen", async (choice) => {
+        if (choice === "library") {
+          openDocumentLibrary("all");
+          return;
+        }
         state.lastStartupChoice = choice;
         if (choice === "reopen") {
           await restoreSavedStartupSession(ls, { cloneDoc, openDocInTab, openDocumentByPath, setSelection, renderAll });
@@ -700,6 +715,9 @@ MS.App = {
   getActiveDoc: activeDoc,
   getLastLayout: () => hooks.lastLayout,
   openDocInTab,
+  openDocumentByPath,
+  openDocumentLibrary,
+  closeDocumentLibrary,
   renderAll,
   renderCanvas,
   fitToView,

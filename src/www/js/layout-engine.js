@@ -665,9 +665,9 @@ function H() { return MS.LayoutHelpers; }
       const c1Off = a.c1 || { dx: 0, dy: -60 };
       const c2Off = a.c2 || { dx: 0, dy: -60 };
       const x1 = fromInfo.cx;
-      const y1 = fromInfo.cy;
+      const y1 = c1Off.dy < -8 ? (fromInfo.y - 4) : (c1Off.dy > 8 ? (fromInfo.y + fromInfo.h + 4) : fromInfo.cy);
       const x2 = toInfo.cx;
-      const y2 = toInfo.cy;
+      const y2 = c2Off.dy < -8 ? (toInfo.y - 4) : (c2Off.dy > 8 ? (toInfo.y + toInfo.h + 4) : toInfo.cy);
       const cp1x = x1 + (x2 - x1) * 0.28 + c1Off.dx;
       const cp1y = y1 + (y2 - y1) * 0.28 + c1Off.dy;
       const cp2x = x1 + (x2 - x1) * 0.72 + c2Off.dx;

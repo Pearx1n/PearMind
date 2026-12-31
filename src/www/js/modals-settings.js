@@ -16,7 +16,7 @@ export function openFirstLaunchModal(appVersion, changelogText, onStart) {
     { onEnter: () => { closeModal(); if (onStart) onStart(); } }
   );
   const box = body.querySelector("#first-run-changelog");
-  if (box) box.textContent = changelogText || ("## [" + appVersion + "]\n- 梨想清风 OpenDesign 视觉统一升级、6色克制色板、DOMPurify 安全防护、回收站安全删除与 50/50 双向对比编辑。");
+  if (box) box.textContent = changelogText || ("## [" + appVersion + "] PearMind · Liquid Glass\n- 全面重构「Liquid Glass」原生质感界面：Canvas First 画布优先布局、Freeform 柔光点阵画布、MindNode 三级导图视觉、底部悬浮工具栏、Finder 文稿库与 Keynote 三标签检查器。");
 }
 
 export function openStartupChoiceModal(lastInfo, lastChoice, onChoose) {
@@ -42,10 +42,16 @@ export function openStartupChoiceModal(lastInfo, lastChoice, onChoose) {
     '</button>' +
     '<button type="button" class="startup-choice-card' + (pref === "new" ? " recommended" : "") + '" id="st-choice-new">' +
       '<div>' +
-        '<div style="font-size:14px;font-weight:700;margin-bottom:3px;display:flex;align-items:center;gap:6px;">' + svgIcon("sparkles", 15) + '<span>新建页面</span></div>' +
-        '<div style="font-size:11.5px;color:var(--ms-text-muted);">开启一张干净的空白思维导图画布</div>' +
+        '<div style="font-size:14px;font-weight:700;margin-bottom:3px;display:flex;align-items:center;gap:6px;">' + svgIcon("sparkles", 15) + '<span>新建空白导图</span></div>' +
+        '<div style="font-size:11.5px;color:var(--ms-text-muted);">开启一张干净的思维导图画布</div>' +
       '</div>' +
       (pref === "new" ? '<span class="search-res-badge" style="color:var(--ms-accent);">默认选择 ↵</span>' : "") +
+    '</button>' +
+    '<button type="button" class="startup-choice-card" id="st-choice-library">' +
+      '<div>' +
+        '<div style="font-size:14px;font-weight:700;margin-bottom:3px;display:flex;align-items:center;gap:6px;">' + svgIcon("library", 15) + '<span>浏览文稿库与可视化模板</span></div>' +
+        '<div style="font-size:11.5px;color:var(--ms-text-muted);">查看缩略图、个人收藏与常用导图模板</div>' +
+      '</div>' +
     '</button>',
     [{ label: "确认：" + (pref === "new" ? "新建页面" : "打开上次页面"), primary: true, autoClose: false, onClick: () => finish(pref) }],
     { onEnter: () => finish(pref) }
@@ -55,6 +61,8 @@ export function openStartupChoiceModal(lastInfo, lastChoice, onChoose) {
   body.querySelector("#st-last-path").textContent = (lastInfo && lastInfo.lastFilePath) ? lastInfo.lastFilePath : "恢复上次工作区内容、滚动位置与选中节点";
   body.querySelector("#st-choice-reopen").onclick = () => finish("reopen");
   body.querySelector("#st-choice-new").onclick = () => finish("new");
+  const libBtn = body.querySelector("#st-choice-library");
+  if (libBtn) libBtn.onclick = () => finish("library");
 }
 
 export function openSettingsModal(settings, defaultShortcuts, shortcutLabels, ctxOrSave, maybeSave) {
@@ -156,7 +164,7 @@ export function openSettingsModal(settings, defaultShortcuts, shortcutLabels, ct
     });
     html += "</optgroup>";
     if (sysFonts.length) {
-      html += '<optgroup label="Windows 本地已安装字体 (' + sysFonts.length + ' 款)">';
+      html += '<optgroup label="本机已安装字体 (' + sysFonts.length + ' 款)">';
       sysFonts.forEach((name) => {
         html += '<option value="' + escHtml(name) + '"' + (selectedVal === name ? " selected" : "") + ">" + escHtml(name) + "</option>";
       });
@@ -174,7 +182,7 @@ export function openSettingsModal(settings, defaultShortcuts, shortcutLabels, ct
       const undoLim = [10, 30, 50].indexOf(Number(working.undoHistoryLimit)) >= 0 ? Number(working.undoHistoryLimit) : 30;
       contentEl.innerHTML = '<div class="settings-pane"><div class="settings-card"><h4>界面主题与视觉密度</h4>' +
         '<div class="field-row"><label>应用界面主题</label><select id="sg-theme" class="ctrl-select">' +
-          '<option value="system"' + (working.uiThemeMode === "system" || !working.uiThemeMode ? " selected" : "") + ">跟随 Windows 系统深浅色（默认）</option>" +
+          '<option value="system"' + (working.uiThemeMode === "system" || !working.uiThemeMode ? " selected" : "") + ">跟随系统深浅色（默认）</option>" +
           '<option value="follow"' + (working.uiThemeMode === "follow" ? " selected" : "") + ">跟随当前导图配色</option>" +
           '<option value="light"' + (working.uiThemeMode === "light" ? " selected" : "") + ">始终浅色面板</option>" +
           '<option value="dark"' + (working.uiThemeMode === "dark" ? " selected" : "") + ">始终深色护眼面板</option>" +
